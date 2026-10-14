@@ -3,8 +3,10 @@ está em validacao.py / processamento.py / regras.py."""
 import tkinter as tk
 from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
+from pathlib import Path
 
 import mapeamento as m
+from gravacao import gravar
 from processamento import ErroValidacao, formatar_resumo, simular
 from validacao import validar
 
@@ -36,6 +38,9 @@ class App(ttk.Frame):
         self.var_relatorio = tk.StringVar()
         self.var_origem = tk.StringVar()
         self.var_saida = tk.StringVar()
+        self._resultado_pronto = False
+        for variavel in (self.var_relatorio, self.var_origem, self.var_saida):
+            variavel.trace_add("write", self._entrada_alterada)
 
         self._linha_arquivo(0, "Relatório de Qualidade (.xlsx):", self.var_relatorio, self._escolher_relatorio)
         self._linha_arquivo(1, "ACIONAMENTOS (.xlsx):", self.var_origem, self._escolher_origem)
@@ -45,11 +50,11 @@ class App(ttk.Frame):
         botoes.grid(row=3, column=0, columnspan=3, sticky="w", pady=(10, 6))
         ttk.Button(botoes, text="1. Validar arquivos", command=self._validar).pack(side="left")
         ttk.Button(botoes, text="2. Simular importação", command=self._simular).pack(side="left", padx=8)
-        self.btn_gravar = ttk.Button(botoes, text="3. Gravar relatório (próxima etapa)", state="disabled")
+        self.btn_gravar = ttk.Button(botoes, text="3. Gravar nova cópia", command=self._gravar, state="disabled")
         self.btn_gravar.pack(side="left")
 
         ttk.Label(self, foreground="#555555", text=(
-            "A simulação não altera nenhum arquivo: mostra para onde cada registro iria.")
+            "A simulação não altera arquivos. A gravação cria uma nova cópia .xlsx do relatório.")
         ).grid(row=4, column=0, columnspan=3, sticky="w")
 
         self.abas = ttk.Notebook(self)
@@ -58,6 +63,9 @@ class App(ttk.Frame):
         self.txt_resumo = self._aba_texto("Resumo")
         self.tree_atend = self._aba_tabela(m.ABA_ATENDIMENTOS, ["Origem"] + m.COLUNAS_ATENDIMENTOS)
         self.tree_online = self._aba_tabela(m.ABA_ONLINE, ["Origem"] + m.COLUNAS_ONLINE)
+        self.tree_agendamento = self._aba_tabela(m.ABA_AGENDAMENTO, ["Origem"] + m.COLUNAS_AGENDAMENTO)
+        self.tree_contatos_ativos = self._aba_tabela(
+            m.ABA_CONTATOS_ATIVOS, ["Origem"] + m.COLUNAS_CONTATOS_ATIVOS)
         self.tree_pend = self._aba_tabela("Pendências", ["Aba de origem", "Linha", "Motivo"])
 
     # ------------------------------------------------------------ construção
@@ -124,7 +132,8 @@ class App(ttk.Frame):
         self.abas.select(0)
 
     def _limpar_tabelas(self):
-        for tree in (self.tree_atend, self.tree_online, self.tree_pend):
+        for tree in (self.tree_atend, self.tree_online, self.tree_agendamento,
+                     self.tree_contatos_ativos, self.tree_pend):
             tree.delete(*tree.get_children())
 
     def _preencher(self, tree, colunas, linhas):
@@ -137,6 +146,15 @@ class App(ttk.Frame):
         return (self.var_relatorio.get().strip(), self.var_origem.get().strip(),
                 self.var_saida.get().strip() or None)
 
+    def _entrada_alterada(self, *_):
+        self._resultado_pronto = False
+        self._atualizar_botao_gravar()
+
+    def _atualizar_botao_gravar(self):
+        habilitar = (self._resultado_pronto and bool(self.var_relatorio.get().strip())
+                     and bool(self.var_origem.get().strip()) and bool(self.var_saida.get().strip()))
+        self.btn_gravar.configure(state="normal" if habilitar else "disabled")
+
     @staticmethod
     def _texto_erros(erros, avisos=()):
         linhas = ["Não foi possível continuar. Corrija os itens abaixo e tente novamente:", ""]
@@ -147,6 +165,8 @@ class App(ttk.Frame):
 
     # ------------------------------------------------------------------ ações
     def _validar(self):
+        self._resultado_pronto = False
+        self._atualizar_botao_gravar()
         self._limpar_tabelas()
         try:
             v = validar(*self._parametros())
@@ -167,6 +187,8 @@ class App(ttk.Frame):
         self._mostrar_texto("\n".join(linhas))
 
     def _simular(self):
+        self._resultado_pronto = False
+        self._atualizar_botao_gravar()
         self._limpar_tabelas()
         try:
             res = simular(*self._parametros())
@@ -180,12 +202,53 @@ class App(ttk.Frame):
 
         self._preencher(self.tree_atend, m.COLUNAS_ATENDIMENTOS, res.atendimentos)
         self._preencher(self.tree_online, m.COLUNAS_ONLINE, res.online)
+        self._preencher(self.tree_agendamento, m.COLUNAS_AGENDAMENTO, res.agendamentos)
+        self._preencher(self.tree_contatos_ativos, m.COLUNAS_CONTATOS_ATIVOS, res.contatos_ativos)
         for o in res.pendencias:
             self.tree_pend.insert("", "end", values=(o.aba_origem, o.linha_origem, o.mensagem))
         self._mostrar_texto(formatar_resumo(res))
+        self._resultado_pronto = True
+        self._atualizar_botao_gravar()
         if res.pendencias:
             messagebox.showwarning(TITULO, f"Simulação concluída com {len(res.pendencias)} pendência(s) "
                                            "para revisão. Veja a aba Pendências.")
+
+    def _gravar(self):
+        relatorio, origem, saida = self._parametros()
+        if not self._resultado_pronto:
+            messagebox.showwarning(TITULO, "Faça uma simulação válida antes de gravar.")
+            return
+        if not saida:
+            messagebox.showwarning(TITULO, "Selecione o caminho da nova cópia .xlsx.")
+            return
+        caminho = Path(saida).expanduser()
+        if caminho.exists() and not messagebox.askyesno(
+            TITULO,
+            f"O arquivo já existe:\n{caminho}\n\nDeseja substituí-lo?",
+            icon="warning",
+        ):
+            return
+        try:
+            res = gravar(relatorio, origem, saida, sobrescrever=caminho.exists())
+        except ErroValidacao as exc:
+            self._mostrar_texto(self._texto_erros(exc.erros))
+            messagebox.showerror(TITULO, "Foram encontrados problemas nos arquivos. Veja a aba Resumo.")
+            self._resultado_pronto = False
+            self._atualizar_botao_gravar()
+            return
+        except Exception as exc:
+            self._falha_inesperada(exc)
+            return
+
+        self._limpar_tabelas()
+        self._preencher(self.tree_atend, m.COLUNAS_ATENDIMENTOS, res.atendimentos)
+        self._preencher(self.tree_online, m.COLUNAS_ONLINE, res.online)
+        self._preencher(self.tree_agendamento, m.COLUNAS_AGENDAMENTO, res.agendamentos)
+        self._preencher(self.tree_contatos_ativos, m.COLUNAS_CONTATOS_ATIVOS, res.contatos_ativos)
+        for o in res.pendencias:
+            self.tree_pend.insert("", "end", values=(o.aba_origem, o.linha_origem, o.mensagem))
+        self._mostrar_texto(formatar_resumo(res) + f"\n\nArquivo criado: {caminho.resolve()}")
+        messagebox.showinfo(TITULO, f"Relatório gravado com sucesso:\n{caminho.resolve()}")
 
     def _falha_inesperada(self, exc):
         self._mostrar_texto(f"Erro inesperado: {type(exc).__name__}: {exc}")

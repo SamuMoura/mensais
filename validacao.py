@@ -88,7 +88,10 @@ def _localizar_cabecalho(ws, colunas_esperadas):
     Devolve (tabela, linha, {coluna_destino: nº_coluna}, faltantes).
     Se não achar, 'linha' é None e 'faltantes' lista o que falta na melhor linha candidata.
     """
-    esperadas = {c: normalizar(c) for c in colunas_esperadas}
+    esperadas = {
+        c: tuple(normalizar(a) for a in m.ALIAS_DESTINO.get(c, (c,)))
+        for c in colunas_esperadas
+    }
     candidatos = []  # (tabela, linha, {normalizado: coluna})
 
     for tabela in ws.tables.values():
@@ -103,9 +106,12 @@ def _localizar_cabecalho(ws, colunas_esperadas):
 
     melhor = None
     for tabela, lin, cab in candidatos:
-        achadas = [c for c, n in esperadas.items() if n in cab]
+        achadas = [c for c, aliases in esperadas.items() if any(n in cab for n in aliases)]
         if len(achadas) == len(esperadas):
-            return tabela, lin, {c: cab[n] for c, n in esperadas.items()}, []
+            return tabela, lin, {
+                c: next(cab[n] for n in aliases if n in cab)
+                for c, aliases in esperadas.items()
+            }, []
         if melhor is None or len(achadas) > melhor[0]:
             melhor = (len(achadas), [c for c in esperadas if c not in achadas])
     return "", None, {}, (melhor[1] if melhor else list(esperadas))
@@ -204,7 +210,7 @@ def validar_origem(caminho, v: Validacao):
     if not presentes:
         v.erros.append("ACIONAMENTOS: nenhuma das abas esperadas foi encontrada "
                        f"({', '.join(m.ABAS_ORIGEM.values())}).")
-    for chave, nome in m.ABAS_ORIGEM.items():
+    for chave, nome in m.ABAS_ORIGEM_ESPERADAS.items():
         if chave not in presentes and presentes:
             v.avisos.append(f"ACIONAMENTOS: aba '{nome}' não encontrada; nada será importado dela.")
 

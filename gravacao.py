@@ -2,13 +2,14 @@
 
 Em vez de regravar a pasta de trabalho inteira com openpyxl (o que pode remover
 extensões, formas ou regras que a biblioteca não suporta), altera somente o XML
-das duas planilhas de destino e as referências das respectivas tabelas.
+das planilhas de destino e as referências das respectivas tabelas.
 """
 from copy import deepcopy
 from datetime import date, datetime
 import os
 from pathlib import Path
 import posixpath
+import re
 import tempfile
 import warnings
 from xml.etree import ElementTree as ET
@@ -44,8 +45,45 @@ def _xml_ler(conteudo):
     return ET.fromstring(conteudo)
 
 
-def _xml_serializar(raiz):
-    return ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
+def _xml_serializar(raiz, original=None):
+    """Serializa preservando namespaces declarados mas citados em mc:Ignorable.
+
+    ElementTree remove declarações não referenciadas por tags/atributos, mesmo
+    quando os prefixos continuam listados no atributo mc:Ignorable. O Excel
+    considera esse XML inválido; recolocamos todas as declarações do elemento raiz.
+    """
+    conteudo = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
+    if not original:
+        return conteudo
+    original_bytes = original.encode("utf-8") if isinstance(original, str) else original
+    original_abertura = re.search(rb"<[^!?][^>]*>", original_bytes)
+    nova_abertura = re.search(rb"<[^!?][^>]*>", conteudo)
+    if not original_abertura or not nova_abertura:
+        return conteudo
+    declaracoes = re.findall(
+        rb"\sxmlns(?::([A-Za-z_][\w.:-]*))?=([\"'])(.*?)\2",
+        original_abertura.group(0),
+    )
+    abertura = nova_abertura.group(0)
+    prefixos_existentes = {
+        prefixo.decode("ascii") if prefixo else ""
+        for prefixo, _, _ in re.findall(
+            rb"\sxmlns(?::([A-Za-z_][\w.:-]*))?=([\"'])(.*?)\2", abertura
+        )
+    }
+    faltantes = []
+    for prefixo, aspas, uri in declaracoes:
+        nome = prefixo.decode("ascii") if prefixo else ""
+        if nome in prefixos_existentes:
+            continue
+        chave = b"xmlns" + (b":" + prefixo if prefixo else b"")
+        faltantes.append(b" " + chave + b"=" + aspas + uri + aspas)
+        prefixos_existentes.add(nome)
+    if not faltantes:
+        return conteudo
+    atualizado = abertura[:-1] + b"".join(faltantes) + b">"
+    inicio, fim = nova_abertura.span()
+    return conteudo[:inicio] + atualizado + conteudo[fim:]
 
 
 def _relacoes_pacote(zipfile, arquivo_relacoes):
@@ -109,7 +147,8 @@ def _preparar_estilos_data(zipfile):
     caminho = "xl/styles.xml"
     if caminho not in zipfile.namelist():
         return None, lambda style: style or "0"
-    root = _xml_ler(zipfile.read(caminho))
+    original = zipfile.read(caminho)
+    root = _xml_ler(original)
     numfmts = root.find(_q(_NS_MAIN, "numFmts"))
     codigos = {}
     if numfmts is not None:
@@ -161,9 +200,13 @@ def _preparar_estilos_data(zipfile):
         return str(indice)
 
     def styles_atualizados():
-        return _xml_serializar(root) if alterado else None
+        return _xml_serializar(root, original) if alterado else None
 
     return styles_atualizados, resolver
+
+
+class FormulaExcel(str):
+    """Fórmula OOXML sem o sinal de igual inicial."""
 
 
 def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
@@ -176,7 +219,9 @@ def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
 
     if valor is None:
         return
-    if isinstance(valor, (datetime, date)):
+    if isinstance(valor, FormulaExcel):
+        ET.SubElement(celula, _q(_NS_MAIN, "f")).text = str(valor)
+    elif isinstance(valor, (datetime, date)):
         celula.set("s", resolver_estilo_data(celula.get("s", "0")))
         ET.SubElement(celula, _q(_NS_MAIN, "v")).text = str(to_excel(valor, epoch))
     elif isinstance(valor, bool):
@@ -194,8 +239,18 @@ def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
         texto.text = conteudo
 
 
+def _celula_tem_conteudo(celula):
+    for filho in list(celula):
+        nome = filho.tag.rsplit("}", 1)[-1]
+        if nome in ("f", "is"):
+            return True
+        if nome == "v" and filho.text not in (None, ""):
+            return True
+    return False
+
+
 def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_colunas, epoch,
-                    resolver_estilo_data):
+                    resolver_estilo_data, celulas_modelo):
     sheet_data = sheet_root.find(_q(_NS_MAIN, "sheetData"))
     existentes = {
         int(row.get("r")): row
@@ -218,21 +273,22 @@ def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_
         if letras:
             celulas[column_index_from_string(letras)] = celula
 
-    modelo_celulas = {}
-    if modelo is not None:
-        for celula in modelo.findall(_q(_NS_MAIN, "c")):
-            letras = "".join(ch for ch in celula.get("r", "") if ch.isalpha())
-            if letras:
-                modelo_celulas[column_index_from_string(letras)] = celula
-
     for nome, valor in zip(nomes_colunas, valores):
         coluna = colunas_destino[nome]
-        celula = celulas.get(coluna)
-        if celula is None:
-            celula = deepcopy(modelo_celulas[coluna]) if coluna in modelo_celulas else ET.Element(_q(_NS_MAIN, "c"))
-            celula.set("r", f"{get_column_letter(coluna)}{numero}")
-            row.append(celula)
-            celulas[coluna] = celula
+        anterior = celulas.get(coluna)
+        if anterior is not None and _celula_tem_conteudo(anterior):
+            raise ValueError(
+                f"A célula {get_column_letter(coluna)}{numero} contém dados, embora a linha tenha sido marcada como livre."
+            )
+        molde = celulas_modelo.get(coluna)
+        if molde is None:
+            molde = anterior
+        celula = deepcopy(molde) if molde is not None else ET.Element(_q(_NS_MAIN, "c"))
+        celula.set("r", f"{get_column_letter(coluna)}{numero}")
+        if anterior is not None:
+            row.remove(anterior)
+        row.append(celula)
+        celulas[coluna] = celula
         _atualizar_celula(celula, valor, epoch, resolver_estilo_data)
 
     # Excel exige as células e linhas em ordem crescente.
@@ -256,7 +312,8 @@ def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_
 
 def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
                         resolver_estilo_data):
-    root = _xml_ler(zipfile.read(caminho))
+    original_xml = zipfile.read(caminho)
+    root = _xml_ler(original_xml)
     sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
     por_numero = {
         int(row.get("r")): row
@@ -269,11 +326,34 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
         anteriores = [n for n in por_numero if n < primeira]
         modelo = por_numero[max(anteriores)] if anteriores else None
 
-    nomes_colunas = m.COLUNAS_ATENDIMENTOS if destino == "ATENDIMENTOS" else m.COLUNAS_ONLINE
+    nomes_colunas = {
+        "ATENDIMENTOS": m.COLUNAS_ATENDIMENTOS,
+        "ONLINE": m.COLUNAS_ONLINE,
+        "AGENDAMENTO": m.COLUNAS_AGENDAMENTO,
+        "CONTATOS_ATIVOS": m.COLUNAS_CONTATOS_ATIVOS,
+    }[destino]
+    celulas_modelo = {}
+    # Encontra, por coluna, o estilo da última célula que tinha valor real.
+    # A planilha contém linhas vazias pré-formatadas com formatos inconsistentes
+    # (ex.: células de texto formatadas como horas); elas não devem ser o molde.
+    for numero in sorted(n for n in por_numero if info.linha_cabecalho < n < primeira):
+        row = por_numero[numero]
+        for cell in row.findall(_q(_NS_MAIN, "c")):
+            letras = "".join(ch for ch in cell.get("r", "") if ch.isalpha())
+            if letras and _celula_tem_conteudo(cell):
+                celulas_modelo[column_index_from_string(letras)] = cell
     for indice, registro in enumerate(registros):
+        linha_destino = primeira + indice
+        valores = list(registro.valores)
+        if destino == "AGENDAMENTO":
+            colunas_map = dict(info.colunas)
+            coluna_particular = get_column_letter(colunas_map["Valor Particular"])
+            coluna_rede = get_column_letter(colunas_map["Valor E+"])
+            formula = f"({coluna_particular}{linha_destino}-{coluna_rede}{linha_destino})/{coluna_particular}{linha_destino}"
+            valores[-1] = FormulaExcel(formula)
         _linha_para_xml(
-            root, primeira + indice, info.colunas, registro.valores,
-            modelo, nomes_colunas, epoch, resolver_estilo_data,
+            root, linha_destino, info.colunas, valores,
+            modelo, nomes_colunas, epoch, resolver_estilo_data, celulas_modelo,
         )
 
     ultimo_novo = primeira + len(registros) - 1 if registros else primeira - 1
@@ -284,9 +364,10 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
             dimension.set("ref", f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{ultimo_novo}")
 
     arquivo_tabela = _arquivo_tabela(zipfile, caminho, info.tabela) if info.tabela else None
-    alteracoes = {caminho: _xml_serializar(root)}
+    alteracoes = {caminho: _xml_serializar(root, original_xml)}
     if arquivo_tabela:
-        table_root = _xml_ler(zipfile.read(arquivo_tabela))
+        original_table = zipfile.read(arquivo_tabela)
+        table_root = _xml_ler(original_table)
         ref = table_root.get("ref")
         if ref and ultimo_novo > range_boundaries(ref)[3]:
             nova_ref = _atualizar_referencia(ref, ultimo_novo)
@@ -294,7 +375,7 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
             auto_filter = table_root.find(_q(_NS_MAIN, "autoFilter"))
             if auto_filter is not None:
                 auto_filter.set("ref", nova_ref)
-        alteracoes[arquivo_tabela] = _xml_serializar(table_root)
+        alteracoes[arquivo_tabela] = _xml_serializar(table_root, original_table)
     return alteracoes
 
 
@@ -330,6 +411,8 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False)
             for chave, registros in (
                 ("ATENDIMENTOS", resultado.atendimentos),
                 ("ONLINE", resultado.online),
+                ("AGENDAMENTO", resultado.agendamentos),
+                ("CONTATOS_ATIVOS", resultado.contatos_ativos),
             ):
                 if not registros:
                     continue

@@ -22,7 +22,15 @@ MOTIVOS_COM_ESPECIALIDADE = frozenset(normalizar(m) for m in (
 MOTIVO_TELESSAUDE = normalizar("CONSULTA TELESAÚDE")
 
 TRIAGEM = "triagem"
-ESPECIALIDADES_CONHECIDAS = frozenset({"triagem", "psicologia", "clinico geral"})
+# Especialidades já presentes no relatório recebido (comparação normalizada).
+# Uma especialidade realmente nova continua sendo enviada para Consultas Online,
+# mas aparece como aviso para revisão.
+ESPECIALIDADES_CONHECIDAS = frozenset({
+    "triagem", "psicologia", "clinico geral", "cardiologia", "dermatologia",
+    "endocrinologia", "gastroenterologia", "geriatria", "ginecologia",
+    "ginecologia e obstetricia", "neurologia", "neuropediatria",
+    "ortopedia e traumatologia", "pediatria", "psiquiatria", "urologia",
+})
 # Grafia parecida com 'Triagem', porém diferente, é tratada como pendência.
 LIMITE_SIMILARIDADE_TRIAGEM = 0.8
 

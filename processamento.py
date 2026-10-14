@@ -9,7 +9,7 @@ from openpyxl import load_workbook
 
 import mapeamento as m
 import regras
-from texto import limpar, vazio
+from texto import limpar, normalizar, vazio
 from validacao import ErroValidacao, validar
 
 
@@ -29,10 +29,13 @@ class Ocorrencia(NamedTuple):
 class Resultado:
     atendimentos: list = field(default_factory=list)   # LinhaSaida
     online: list = field(default_factory=list)         # LinhaSaida
+    agendamentos: list = field(default_factory=list)   # LinhaSaida
+    contatos_ativos: list = field(default_factory=list) # LinhaSaida
+    ignorados_contato_ativo: int = 0
     pendencias: list = field(default_factory=list)     # Ocorrencia
     avisos: list = field(default_factory=list)         # Ocorrencia (do arquivo/registros)
     lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
-    linha_livre: dict = field(default_factory=dict)    # 'ATENDIMENTOS'/'ONLINE' -> linha
+    linha_livre: dict = field(default_factory=dict)    # chave do destino -> linha
 
     @property
     def total_lidos(self):
@@ -80,6 +83,19 @@ def converter_data(valor):
     return valor, f"Data '{valor}' não reconhecida; mantida como veio."
 
 
+def converter_dias_uteis(valor):
+    """Extrai o número de dias do campo textual do ACIONAMENTOS."""
+    if vazio(valor):
+        return None, None
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return int(valor), None
+    texto = str(valor).strip()
+    encontrado = re.search(r"\d+", texto)
+    if encontrado:
+        return int(encontrado.group()), None
+    return valor, f"Prazo de resposta '{texto}' não reconhecido; mantido como veio."
+
+
 # ---------------------------------------------------------------------- leitura
 def _ler_registros(caminho, origens):
     """Gera (título_aba, nº_linha, registro) para cada linha com algum dado."""
@@ -106,16 +122,26 @@ def _ler_registros(caminho, origens):
 
 def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
     valores = []
+    campos_por_coluna = dict(mapa)
     for coluna in destino_cols:
-        if coluna == "Comentários":
+        if coluna == "Comentários" and coluna not in campos_por_coluna:
             valores.append(comentario)
             continue
-        campo = dict(mapa)[coluna]
+        campo = campos_por_coluna[coluna]
         valor = registro.get(campo)
         if coluna == "CPF":
             valor, aviso = converter_cpf(valor)
-        elif coluna in ("Data", "Data da consulta"):
+        elif coluna in ("Data", "Data da consulta", "Data de Resposta"):
             valor, aviso = converter_data(valor)
+        elif coluna == "Tempo de Resposta (Dias Úteis)":
+            valor, aviso = converter_dias_uteis(valor)
+        elif coluna == "(%) Redução":
+            particular = registro.get("valor_particular")
+            rede = registro.get("valor_rede_mais")
+            if isinstance(particular, (int, float)) and isinstance(rede, (int, float)) and particular:
+                valor, aviso = (particular - rede) / particular, None
+            else:
+                valor, aviso = None, None
         else:
             valor, aviso = limpar(valor), None
         if aviso:
@@ -136,19 +162,33 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None) -> Resultado:
 
     for aba, num, reg in _ler_registros(caminho_origem, validacao.origens):
         res.lidos_por_aba[aba] = res.lidos_por_aba.get(aba, 0) + 1
+        if m.chave_aba_origem(aba) == "contato ativo e cobranca":
+            if normalizar(reg.get("motivo")) != "contato ativo":
+                res.ignorados_contato_ativo += 1
+                continue
+            res.contatos_ativos.append(_montar_linha(
+                m.MAPA_CONTATOS_ATIVOS, reg, None,
+                m.COLUNAS_CONTATOS_ATIVOS, aba, num, res.avisos))
+            continue
+
         decisao = regras.classificar(reg)
         for aviso in decisao.avisos:
             res.avisos.append(Ocorrencia(aba, num, aviso))
 
         if decisao.destino == regras.PENDENCIA:
             res.pendencias.append(Ocorrencia(aba, num, decisao.pendencia))
-        elif decisao.destino == regras.ATENDIMENTOS:
-            res.atendimentos.append(_montar_linha(
-                m.MAPA_ATENDIMENTOS, reg, decisao.comentario,
-                m.COLUNAS_ATENDIMENTOS, aba, num, res.avisos))
         else:
-            res.online.append(_montar_linha(
-                m.MAPA_ONLINE, reg, None, m.COLUNAS_ONLINE, aba, num, res.avisos))
+            if m.chave_aba_origem(aba) == "agendamentos":
+                res.agendamentos.append(_montar_linha(
+                    m.MAPA_AGENDAMENTO, reg, None,
+                    m.COLUNAS_AGENDAMENTO, aba, num, res.avisos))
+            if decisao.destino == regras.ATENDIMENTOS:
+                res.atendimentos.append(_montar_linha(
+                    m.MAPA_ATENDIMENTOS, reg, decisao.comentario,
+                    m.COLUNAS_ATENDIMENTOS, aba, num, res.avisos))
+            else:
+                res.online.append(_montar_linha(
+                    m.MAPA_ONLINE, reg, None, m.COLUNAS_ONLINE, aba, num, res.avisos))
     return res
 
 
@@ -163,6 +203,16 @@ def formatar_resumo(res: Resultado) -> str:
                   f"(entrariam a partir da linha {res.linha_livre.get('ATENDIMENTOS', '?')})")
     linhas.append(f"  - {m.ABA_ONLINE}: {len(res.online)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('ONLINE', '?')})")
+    linhas.append(f"  - {m.ABA_AGENDAMENTO}: {len(res.agendamentos)} "
+                  f"(entrariam a partir da linha {res.linha_livre.get('AGENDAMENTO', '?')})")
+    if res.agendamentos:
+        linhas.append("  - Observação: registros da origem AGENDAMENTOS também são incluídos em "
+                      f"'{m.ABA_ATENDIMENTOS}'.")
+    linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)} "
+                  f"(entrariam a partir da linha {res.linha_livre.get('CONTATOS_ATIVOS', '?')})")
+    if res.ignorados_contato_ativo:
+        linhas.append("  - Contatos ativos ignorados por Tipo Solicitação diferente de "
+                      f"'CONTATO ATIVO': {res.ignorados_contato_ativo}.")
     linhas.append(f"  - Pendências (não gravadas): {len(res.pendencias)}")
 
     if res.pendencias:
