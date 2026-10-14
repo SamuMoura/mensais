@@ -1,0 +1,180 @@
+"""Leitura dos registros, aplicação das regras e simulação (sem gravar nada)."""
+import re
+import warnings
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import NamedTuple
+
+from openpyxl import load_workbook
+
+import mapeamento as m
+import regras
+from texto import limpar, vazio
+from validacao import ErroValidacao, validar
+
+
+class LinhaSaida(NamedTuple):
+    aba_origem: str
+    linha_origem: int
+    valores: list          # na ordem das colunas de destino
+
+
+class Ocorrencia(NamedTuple):
+    aba_origem: str
+    linha_origem: int
+    mensagem: str
+
+
+@dataclass
+class Resultado:
+    atendimentos: list = field(default_factory=list)   # LinhaSaida
+    online: list = field(default_factory=list)         # LinhaSaida
+    pendencias: list = field(default_factory=list)     # Ocorrencia
+    avisos: list = field(default_factory=list)         # Ocorrencia (do arquivo/registros)
+    lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
+    linha_livre: dict = field(default_factory=dict)    # 'ATENDIMENTOS'/'ONLINE' -> linha
+
+    @property
+    def total_lidos(self):
+        return sum(self.lidos_por_aba.values())
+
+
+# ------------------------------------------------------- conversão de valores
+def converter_cpf(valor):
+    """CPF deve ser gravado como NÚMERO. Devolve (valor, aviso|None).
+
+    Se não for possível (ex.: CPF mascarado com 'x'), mantém o original e avisa.
+    """
+    if vazio(valor):
+        return None, None
+    if isinstance(valor, bool):
+        return valor, "CPF em formato inesperado."
+    if isinstance(valor, (int, float)):
+        numero = int(valor)
+        return (numero, None) if len(str(numero)) <= 11 else (valor, "CPF com mais de 11 dígitos.")
+    texto = str(valor).strip()
+    if re.search(r"[^\d.\-/\s]", texto):
+        return texto, f"CPF '{texto}' não é numérico; mantido como texto."
+    digitos = re.sub(r"\D", "", texto)
+    if not digitos or len(digitos) > 11:
+        return texto, f"CPF '{texto}' inválido; mantido como texto."
+    return int(digitos), None
+
+
+_FORMATOS_DATA = ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d")
+
+
+def converter_data(valor):
+    """Data deve ser gravada como DATA. Devolve (valor, aviso|None)."""
+    if vazio(valor):
+        return None, None
+    if isinstance(valor, (datetime, date)):
+        return valor, None
+    if isinstance(valor, str):
+        texto = valor.strip()
+        for formato in _FORMATOS_DATA:
+            try:
+                return datetime.strptime(texto, formato), None
+            except ValueError:
+                continue
+    return valor, f"Data '{valor}' não reconhecida; mantida como veio."
+
+
+# ---------------------------------------------------------------------- leitura
+def _ler_registros(caminho, origens):
+    """Gera (título_aba, nº_linha, registro) para cada linha com algum dado."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = load_workbook(caminho, read_only=True, data_only=True)
+    try:
+        for ws in wb.worksheets:
+            chave = m.chave_aba_origem(ws.title)
+            info = origens.get(chave)
+            if not info:
+                continue
+            for num, valores in enumerate(
+                    ws.iter_rows(min_row=info.linha_cabecalho + 1, values_only=True),
+                    info.linha_cabecalho + 1):
+                registro = {campo: (valores[i] if i < len(valores) else None)
+                            for campo, i in info.colunas.items()}
+                if all(vazio(v) for v in registro.values()):
+                    continue
+                yield info.titulo, num, registro
+    finally:
+        wb.close()
+
+
+def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
+    valores = []
+    for coluna in destino_cols:
+        if coluna == "Comentários":
+            valores.append(comentario)
+            continue
+        campo = dict(mapa)[coluna]
+        valor = registro.get(campo)
+        if coluna == "CPF":
+            valor, aviso = converter_cpf(valor)
+        elif coluna in ("Data", "Data da consulta"):
+            valor, aviso = converter_data(valor)
+        else:
+            valor, aviso = limpar(valor), None
+        if aviso:
+            avisos.append(Ocorrencia(aba, num, aviso))
+        valores.append(valor)
+    return LinhaSaida(aba, num, valores)
+
+
+# -------------------------------------------------------------------- simulação
+def simular(caminho_relatorio, caminho_origem, caminho_saida=None) -> Resultado:
+    """Valida, lê, classifica. NÃO grava nem altera nenhum arquivo."""
+    validacao = validar(caminho_relatorio, caminho_origem, caminho_saida)
+    validacao.levantar_se_erro()
+
+    res = Resultado()
+    res.linha_livre = {k: d.primeira_linha_livre for k, d in validacao.destinos.items()}
+    res.avisos.extend(Ocorrencia("(arquivos)", 0, a) for a in validacao.avisos)
+
+    for aba, num, reg in _ler_registros(caminho_origem, validacao.origens):
+        res.lidos_por_aba[aba] = res.lidos_por_aba.get(aba, 0) + 1
+        decisao = regras.classificar(reg)
+        for aviso in decisao.avisos:
+            res.avisos.append(Ocorrencia(aba, num, aviso))
+
+        if decisao.destino == regras.PENDENCIA:
+            res.pendencias.append(Ocorrencia(aba, num, decisao.pendencia))
+        elif decisao.destino == regras.ATENDIMENTOS:
+            res.atendimentos.append(_montar_linha(
+                m.MAPA_ATENDIMENTOS, reg, decisao.comentario,
+                m.COLUNAS_ATENDIMENTOS, aba, num, res.avisos))
+        else:
+            res.online.append(_montar_linha(
+                m.MAPA_ONLINE, reg, None, m.COLUNAS_ONLINE, aba, num, res.avisos))
+    return res
+
+
+def formatar_resumo(res: Resultado) -> str:
+    """Texto do resumo da execução (usado pela interface e pela linha de comando)."""
+    linhas = ["RESUMO DA SIMULAÇÃO (nenhum arquivo foi alterado)", ""]
+    linhas.append(f"Registros lidos: {res.total_lidos}")
+    for aba, n in res.lidos_por_aba.items():
+        linhas.append(f"  - {aba}: {n}")
+    linhas += ["", "Destino dos registros:"]
+    linhas.append(f"  - {m.ABA_ATENDIMENTOS}: {len(res.atendimentos)} "
+                  f"(entrariam a partir da linha {res.linha_livre.get('ATENDIMENTOS', '?')})")
+    linhas.append(f"  - {m.ABA_ONLINE}: {len(res.online)} "
+                  f"(entrariam a partir da linha {res.linha_livre.get('ONLINE', '?')})")
+    linhas.append(f"  - Pendências (não gravadas): {len(res.pendencias)}")
+
+    if res.pendencias:
+        linhas += ["", "PENDÊNCIAS — exigem revisão manual:"]
+        linhas += [f"  - {o.aba_origem}, linha {o.linha_origem}: {o.mensagem}" for o in res.pendencias]
+    if res.avisos:
+        linhas += ["", "AVISOS:"]
+        for o in res.avisos:
+            local = o.aba_origem if o.linha_origem == 0 else f"{o.aba_origem}, linha {o.linha_origem}"
+            linhas.append(f"  - {local}: {o.mensagem}")
+    return "\n".join(linhas)
+
+
+__all__ = ["simular", "formatar_resumo", "Resultado", "ErroValidacao",
+           "converter_cpf", "converter_data"]
