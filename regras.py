@@ -20,6 +20,9 @@ MOTIVOS_COM_ESPECIALIDADE = frozenset(normalizar(m) for m in (
     "ORÇAMENTO DE EXAME", "CONSULTA TELESAÚDE",
 ))
 MOTIVO_TELESSAUDE = normalizar("CONSULTA TELESAÚDE")
+MOTIVO_CANCELAMENTO = normalizar("CANCELAMENTO")
+PENDENCIA_CANCELAMENTO = ("Tipo Solicitação 'CANCELAMENTO': não é gravado automaticamente; "
+                          "tratar manualmente.")
 
 TRIAGEM = "triagem"
 # Especialidades já presentes no relatório recebido (comparação normalizada).
@@ -29,7 +32,7 @@ ESPECIALIDADES_CONHECIDAS = frozenset({
     "triagem", "psicologia", "clinico geral", "cardiologia", "dermatologia",
     "endocrinologia", "gastroenterologia", "geriatria", "ginecologia",
     "ginecologia e obstetricia", "neurologia", "neuropediatria",
-    "ortopedia e traumatologia", "pediatria", "psiquiatria", "urologia",
+    "ortopedia e traumatologia", "pediatria", "psiquiatria", "urologia", "nutrição",
 })
 # Grafia parecida com 'Triagem', porém diferente, é tratada como pendência.
 LIMITE_SIMILARIDADE_TRIAGEM = 0.8
@@ -43,6 +46,11 @@ class Decisao:
     avisos: list = field(default_factory=list)
 
 
+def eh_cancelamento(registro: dict) -> bool:
+    """Tipo Solicitação igual a CANCELAMENTO (comparação normalizada, igualdade exata)."""
+    return normalizar(registro.get("motivo")) == MOTIVO_CANCELAMENTO
+
+
 def calcular_comentario(registro: dict):
     motivo = normalizar(registro.get("motivo"))
     if motivo in MOTIVOS_COM_ESPECIALIDADE:
@@ -54,6 +62,9 @@ def classificar(registro: dict) -> Decisao:
     motivo = normalizar(registro.get("motivo"))
     if not motivo:
         return Decisao(PENDENCIA, pendencia="Motivo do contato (Tipo Solicitação) vazio.")
+
+    if eh_cancelamento(registro):
+        return Decisao(PENDENCIA, pendencia=PENDENCIA_CANCELAMENTO)
 
     # Motivo com cara de telessaúde, mas grafia divergente da esperada.
     if "teles" in motivo.replace(" ", "") and motivo != MOTIVO_TELESSAUDE:

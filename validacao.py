@@ -28,6 +28,7 @@ class DestinoInfo:
     linha_cabecalho: int
     colunas: dict          # nome da coluna de destino -> nº da coluna (1 = A)
     primeira_linha_livre: int
+    programas: frozenset = frozenset()   # 'Programa' já presentes (normalizados); histórico do relatório
 
 
 @dataclass
@@ -126,6 +127,15 @@ def _primeira_linha_livre(ws, linha_cab, colunas):
     return ultima + 1
 
 
+def _programas_existentes(ws, linha_cab, colunas):
+    """Valores de 'Programa' já gravados no destino (usado para detectar relatório trocado)."""
+    coluna = colunas.get("Programa")
+    if not coluna:
+        return frozenset()
+    valores = (normalizar(ws.cell(lin, coluna).value) for lin in range(linha_cab + 1, ws.max_row + 1))
+    return frozenset(v for v in valores if v)
+
+
 def validar_relatorio(caminho, v: Validacao):
     erro = _checar_arquivo(caminho, "Relatório de Qualidade", (".xlsx", ".xlsm"), dica_xlsb=True)
     if erro:
@@ -148,7 +158,8 @@ def validar_relatorio(caminho, v: Validacao):
             continue
         v.destinos[chave] = DestinoInfo(
             aba=ws.title, tabela=tabela, linha_cabecalho=linha, colunas=mapa,
-            primeira_linha_livre=_primeira_linha_livre(ws, linha, mapa))
+            primeira_linha_livre=_primeira_linha_livre(ws, linha, mapa),
+            programas=_programas_existentes(ws, linha, mapa))
         if not tabela:
             v.avisos.append(f"Relatório, aba '{nome_aba}': cabeçalho encontrado na linha {linha}, "
                             "mas sem tabela do Excel associada.")

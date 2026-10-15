@@ -379,11 +379,13 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
     return alteracoes
 
 
-def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False):
+def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False, selecao=None):
     """Acrescenta dados em uma cópia .xlsx e devolve o resultado processado.
 
     O relatório e a origem nunca são alterados. Para um destino já existente,
     sobrescrever=True deve ser passado somente após confirmação explícita do usuário.
+    'selecao' (filtro.Selecao) é obrigatória: define o cliente/grupo de contratos do
+    relatório e impede que registros de outros clientes sejam gravados.
     """
     saida = Path(caminho_saida).expanduser().resolve()
     relatorio = Path(caminho_relatorio).expanduser().resolve()
@@ -399,7 +401,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False)
     if not saida.parent.is_dir():
         raise FileNotFoundError(f"A pasta de saída não existe: {saida.parent}")
 
-    resultado = simular(str(relatorio), str(origem), str(saida))
+    resultado = simular(str(relatorio), str(origem), str(saida), selecao=selecao)
     validacao = validar(str(relatorio), str(origem), str(saida))
     validacao.levantar_se_erro()
 

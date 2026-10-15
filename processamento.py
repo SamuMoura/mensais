@@ -1,15 +1,14 @@
 """Leitura dos registros, aplicação das regras e simulação (sem gravar nada)."""
 import re
-import warnings
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import NamedTuple
 
-from openpyxl import load_workbook
-
+import filtro
 import mapeamento as m
 import regras
-from texto import limpar, normalizar, vazio
+from leitura import ler_registros
+from texto import compactar, limpar, normalizar, vazio
 from validacao import ErroValidacao, validar
 
 
@@ -17,6 +16,8 @@ class LinhaSaida(NamedTuple):
     aba_origem: str
     linha_origem: int
     valores: list          # na ordem das colunas de destino
+    cliente_chave: str = ""   # cliente/contrato de origem (normalizados), usados na
+    contrato_chave: str = ""  # trava final que impede mistura de clientes
 
 
 class Ocorrencia(NamedTuple):
@@ -32,6 +33,9 @@ class Resultado:
     agendamentos: list = field(default_factory=list)   # LinhaSaida
     contatos_ativos: list = field(default_factory=list) # LinhaSaida
     ignorados_contato_ativo: int = 0
+    selecao: object = None                              # filtro.Selecao usada na simulação
+    fora_do_filtro_por_aba: dict = field(default_factory=dict)  # registros de outros clientes/contratos
+    alertas: list = field(default_factory=list)         # textos que exigem atenção antes de gravar
     pendencias: list = field(default_factory=list)     # Ocorrencia
     avisos: list = field(default_factory=list)         # Ocorrencia (do arquivo/registros)
     lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
@@ -39,7 +43,12 @@ class Resultado:
 
     @property
     def total_lidos(self):
+        """Registros do cliente/grupo selecionado (os únicos que são processados)."""
         return sum(self.lidos_por_aba.values())
+
+    @property
+    def total_fora_do_filtro(self):
+        return sum(self.fora_do_filtro_por_aba.values())
 
 
 # ------------------------------------------------------- conversão de valores
@@ -96,30 +105,6 @@ def converter_dias_uteis(valor):
     return valor, f"Prazo de resposta '{texto}' não reconhecido; mantido como veio."
 
 
-# ---------------------------------------------------------------------- leitura
-def _ler_registros(caminho, origens):
-    """Gera (título_aba, nº_linha, registro) para cada linha com algum dado."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        wb = load_workbook(caminho, read_only=True, data_only=True)
-    try:
-        for ws in wb.worksheets:
-            chave = m.chave_aba_origem(ws.title)
-            info = origens.get(chave)
-            if not info:
-                continue
-            for num, valores in enumerate(
-                    ws.iter_rows(min_row=info.linha_cabecalho + 1, values_only=True),
-                    info.linha_cabecalho + 1):
-                registro = {campo: (valores[i] if i < len(valores) else None)
-                            for campo, i in info.colunas.items()}
-                if all(vazio(v) for v in registro.values()):
-                    continue
-                yield info.titulo, num, registro
-    finally:
-        wb.close()
-
-
 def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
     valores = []
     campos_por_coluna = dict(mapa)
@@ -147,21 +132,64 @@ def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
         if aviso:
             avisos.append(Ocorrencia(aba, num, aviso))
         valores.append(valor)
-    return LinhaSaida(aba, num, valores)
+    return LinhaSaida(aba, num, valores, normalizar(registro.get("cliente")),
+                      normalizar(registro.get("contrato")))
 
 
 # -------------------------------------------------------------------- simulação
-def simular(caminho_relatorio, caminho_origem, caminho_saida=None) -> Resultado:
-    """Valida, lê, classifica. NÃO grava nem altera nenhum arquivo."""
+def _conferir_programas(res, validacao, programas):
+    """Detecta relatório possivelmente trocado: os 'Programa' (= Plano) do cliente
+    selecionado não existem em nenhuma aba do relatório que já tem histórico."""
+    existentes = frozenset().union(*(d.programas for d in validacao.destinos.values()))
+    if not existentes or not programas:
+        return
+    em_comum = existentes & set(programas)
+    nome = res.selecao.descricao
+    if not em_comum:
+        res.alertas.append(
+            f"Nenhum dos {len(programas)} Programa(s) de '{nome}' existe no relatório informado. "
+            "Confira se este relatório realmente pertence a esse cliente.")
+        return
+    novos = sorted(rotulo for chave, rotulo in programas.items() if chave not in existentes)
+    if novos:
+        exemplo = ", ".join(novos[:5]) + ("…" if len(novos) > 5 else "")
+        res.avisos.append(Ocorrencia(
+            "(conferência)", 0,
+            f"{len(novos)} Programa(s) ainda não existem no relatório: {exemplo}."))
+
+
+def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None) -> Resultado:
+    """Valida, lê, filtra pelo cliente selecionado e classifica.
+
+    NÃO grava nem altera nenhum arquivo. 'selecao' (filtro.Selecao) é obrigatória:
+    só registros do cliente/grupo de contratos escolhido são processados.
+    """
+    erros_selecao = filtro.validar_selecao(selecao)
+    if erros_selecao:
+        raise ErroValidacao(erros_selecao)
+
     validacao = validar(caminho_relatorio, caminho_origem, caminho_saida)
     validacao.levantar_se_erro()
 
-    res = Resultado()
+    res = Resultado(selecao=selecao)
     res.linha_livre = {k: d.primeira_linha_livre for k, d in validacao.destinos.items()}
     res.avisos.extend(Ocorrencia("(arquivos)", 0, a) for a in validacao.avisos)
 
-    for aba, num, reg in _ler_registros(caminho_origem, validacao.origens):
+    programas = {}   # Programa normalizado -> rótulo (apenas do cliente selecionado)
+    for aba, num, reg in ler_registros(caminho_origem, validacao.origens):
+        if not filtro.pertence(selecao, reg):
+            res.fora_do_filtro_por_aba[aba] = res.fora_do_filtro_por_aba.get(aba, 0) + 1
+            continue
+
         res.lidos_por_aba[aba] = res.lidos_por_aba.get(aba, 0) + 1
+        programa = normalizar(reg.get("programa"))
+        if programa:
+            programas.setdefault(programa, compactar(reg.get("programa")))
+
+        if regras.eh_cancelamento(reg):
+            res.pendencias.append(Ocorrencia(aba, num, regras.PENDENCIA_CANCELAMENTO))
+            continue
+
         if m.chave_aba_origem(aba) == "contato ativo e cobranca":
             if normalizar(reg.get("motivo")) != "contato ativo":
                 res.ignorados_contato_ativo += 1
@@ -189,15 +217,29 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None) -> Resultado:
             else:
                 res.online.append(_montar_linha(
                     m.MAPA_ONLINE, reg, None, m.COLUNAS_ONLINE, aba, num, res.avisos))
+
+    if res.total_lidos == 0:
+        raise ErroValidacao([f"Nenhum registro de '{selecao.descricao}' foi encontrado no "
+                             "arquivo ACIONAMENTOS (confira o nome do cliente/grupo)."])
+
+    filtro.verificar_resultado(res, selecao)
+    _conferir_programas(res, validacao, programas)
     return res
 
 
 def formatar_resumo(res: Resultado) -> str:
     """Texto do resumo da execução (usado pela interface e pela linha de comando)."""
     linhas = ["RESUMO DA SIMULAÇÃO (nenhum arquivo foi alterado)", ""]
-    linhas.append(f"Registros lidos: {res.total_lidos}")
+    if res.selecao is not None:
+        linhas += [f"Relatório de: {res.selecao.descricao}", ""]
+    for alerta in res.alertas:
+        linhas += [f"*** ATENÇÃO: {alerta}", ""]
+
+    linhas.append(f"Registros do cliente selecionado: {res.total_lidos}")
     for aba, n in res.lidos_por_aba.items():
         linhas.append(f"  - {aba}: {n}")
+    if res.total_fora_do_filtro:
+        linhas.append(f"Registros de outros clientes/contratos (ignorados): {res.total_fora_do_filtro}")
     linhas += ["", "Destino dos registros:"]
     linhas.append(f"  - {m.ABA_ATENDIMENTOS}: {len(res.atendimentos)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('ATENDIMENTOS', '?')})")

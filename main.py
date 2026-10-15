@@ -1,43 +1,84 @@
 """Ponto de entrada.
 
-Uso normal (interface gráfica):      python main.py
-Uso por linha de comando (teste):    python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx
-Gravação por linha de comando:        python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx
+Interface gráfica:   python main.py
+
+Linha de comando (o cliente é SEMPRE obrigatório, para não misturar clientes):
+  Listar clientes do arquivo:
+      python main.py --listar-clientes ACIONAMENTOS.xlsx
+  Simular (não grava nada):
+      python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx --cliente "CARDIF"
+      python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx --cliente "E+SAUDE" --grupo PLUGIN
+  Gravar uma nova cópia:
+      python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx --cliente "CARDIF" [--sobrescrever]
 """
+import argparse
 import sys
 
 
-def _linha_de_comando(args):
-    from processamento import ErroValidacao, formatar_resumo, simular
-    if len(args) != 3:
-        print("Uso: python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx")
-        return 2
+def _criar_parser():
+    p = argparse.ArgumentParser(prog="main.py", description="Automação do Relatório de Qualidade")
+    p.add_argument("--listar-clientes", metavar="ACIONAMENTOS", help="lista clientes e grupos disponíveis")
+    p.add_argument("--simular", nargs=2, metavar=("RELATORIO", "ACIONAMENTOS"),
+                   help="simula a importação sem gravar")
+    p.add_argument("--gravar", nargs=3, metavar=("RELATORIO", "ACIONAMENTOS", "SAIDA"),
+                   help="grava uma nova cópia .xlsx do relatório")
+    p.add_argument("--cliente", help="cliente do relatório (obrigatório em --simular/--gravar)")
+    p.add_argument("--grupo", default="", help="grupo de contratos (ex.: PLUGIN, 77MED, BENEMED, BOAVI na E+ SAUDE)")
+    p.add_argument("--sobrescrever", action="store_true", help="permite substituir uma saída existente")
+    return p
+
+
+def _imprimir_erros(exc):
+    print("Não foi possível continuar:")
+    for erro in exc.erros:
+        print(f"  - {erro}")
+
+
+def _listar_clientes(caminho):
+    from filtro import catalogar
+    from processamento import ErroValidacao
     try:
-        print(formatar_resumo(simular(args[1], args[2])))
+        cat = catalogar(caminho)
     except ErroValidacao as exc:
-        print("Não foi possível continuar:")
-        for erro in exc.erros:
-            print(f"  - {erro}")
+        _imprimir_erros(exc)
+        return 1
+    print(f"{cat.total_registros} registros lidos; {len(cat.clientes)} clientes com relatório.\n")
+    for c in cat.ordenados():
+        print(f"{c.rotulo}  —  {c.total} registros, {len(c.contratos)} contrato(s)")
+        if c.exige_grupo:
+            for grupo, n in c.grupos.items():
+                print(f"    --grupo {grupo}: {n} registros")
+            if c.sem_grupo:
+                print(f"    (sem relatório: {c.sem_grupo} registros de contratos fora dos grupos)")
+    for rotulo, n in cat.sem_relatorio.items():
+        print(f"\n[sem relatório próprio] {rotulo}: {n} registros")
+    return 0
+
+
+def _simular(args):
+    from filtro import criar_selecao
+    from processamento import ErroValidacao, formatar_resumo, simular
+    try:
+        selecao = criar_selecao(args.cliente or "", args.grupo)
+        print(formatar_resumo(simular(args.simular[0], args.simular[1], selecao=selecao)))
+    except ErroValidacao as exc:
+        _imprimir_erros(exc)
         return 1
     return 0
 
 
-def _gravar_linha_de_comando(args):
+def _gravar(args):
+    from filtro import criar_selecao
     from gravacao import gravar
     from processamento import ErroValidacao, formatar_resumo
-    sobrescrever = "--sobrescrever" in args
-    argumentos = [arg for arg in args if arg != "--sobrescrever"]
-    if len(argumentos) != 4:
-        print("Uso: python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx [--sobrescrever]")
-        return 2
+    relatorio, origem, saida = args.gravar
     try:
-        resultado = gravar(argumentos[1], argumentos[2], argumentos[3], sobrescrever=sobrescrever)
+        selecao = criar_selecao(args.cliente or "", args.grupo)
+        resultado = gravar(relatorio, origem, saida, sobrescrever=args.sobrescrever, selecao=selecao)
         print(formatar_resumo(resultado))
-        print(f"\nArquivo gravado: {argumentos[3]}")
+        print(f"\nArquivo gravado: {saida}")
     except ErroValidacao as exc:
-        print("Não foi possível continuar:")
-        for erro in exc.erros:
-            print(f"  - {erro}")
+        _imprimir_erros(exc)
         return 1
     except (FileExistsError, ValueError, OSError) as exc:
         print(f"Não foi possível gravar: {exc}")
@@ -45,14 +86,18 @@ def _gravar_linha_de_comando(args):
     return 0
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "--simular":
-        sys.exit(_linha_de_comando(sys.argv[1:]))
-    if len(sys.argv) > 1 and sys.argv[1] == "--gravar":
-        sys.exit(_gravar_linha_de_comando(sys.argv[1:]))
+def main(argv=None):
+    args = _criar_parser().parse_args(argv)
+    if args.listar_clientes:
+        return _listar_clientes(args.listar_clientes)
+    if args.simular:
+        return _simular(args)
+    if args.gravar:
+        return _gravar(args)
     from interface import iniciar
     iniciar()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

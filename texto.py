@@ -24,3 +24,11 @@ def limpar(valor):
         valor = valor.strip()
         return valor or None
     return valor
+
+
+def compactar(valor) -> str:
+    """Texto para EXIBIÇÃO: preserva caixa e acentos, mas remove tabulações,
+    quebras de linha e espaços repetidos (ex.: '\\t+ SORRISOS' -> '+ SORRISOS')."""
+    if valor is None:
+        return ""
+    return " ".join(str(valor).split())
