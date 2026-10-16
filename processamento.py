@@ -18,6 +18,7 @@ class LinhaSaida(NamedTuple):
     valores: list          # na ordem das colunas de destino
     cliente_chave: str = ""   # cliente/contrato de origem (normalizados), usados na
     contrato_chave: str = ""  # trava final que impede mistura de clientes
+    campos: dict = None       # campos lógicos de origem para os layouts específicos
 
 
 class Ocorrencia(NamedTuple):
@@ -38,6 +39,7 @@ class Resultado:
     alertas: list = field(default_factory=list)         # textos que exigem atenção antes de gravar
     pendencias: list = field(default_factory=list)     # Ocorrencia
     avisos: list = field(default_factory=list)         # Ocorrencia (do arquivo/registros)
+    gravacao_suportada: bool = True                    # formato/layout aceito pelo gravador atual
     lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
     linha_livre: dict = field(default_factory=dict)    # chave do destino -> linha
 
@@ -132,8 +134,10 @@ def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
         if aviso:
             avisos.append(Ocorrencia(aba, num, aviso))
         valores.append(valor)
+    campos_gravacao = dict(registro)
+    campos_gravacao["comentario_calculado"] = comentario
     return LinhaSaida(aba, num, valores, normalizar(registro.get("cliente")),
-                      normalizar(registro.get("contrato")))
+                      normalizar(registro.get("contrato")), campos_gravacao)
 
 
 # -------------------------------------------------------------------- simulação
@@ -168,10 +172,11 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None)
     if erros_selecao:
         raise ErroValidacao(erros_selecao)
 
-    validacao = validar(caminho_relatorio, caminho_origem, caminho_saida)
+    validacao = validar(caminho_relatorio, caminho_origem, caminho_saida, somente_leitura=True)
     validacao.levantar_se_erro()
 
     res = Resultado(selecao=selecao)
+    res.gravacao_suportada = validacao.gravacao_suportada
     res.linha_livre = {k: d.primeira_linha_livre for k, d in validacao.destinos.items()}
     res.avisos.extend(Ocorrencia("(arquivos)", 0, a) for a in validacao.avisos)
 
@@ -252,6 +257,9 @@ def formatar_resumo(res: Resultado) -> str:
                       f"'{m.ABA_ATENDIMENTOS}'.")
     linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('CONTATOS_ATIVOS', '?')})")
+    if not res.gravacao_suportada:
+        linhas.append("  - Para gravar, o modelo de entrada deve estar em .xlsx; salve uma cópia .xlsx "
+                      "no Excel se o arquivo atual estiver em .xlsb. A saída gerada também será .xlsx.")
     if res.ignorados_contato_ativo:
         linhas.append("  - Contatos ativos ignorados por Tipo Solicitação diferente de "
                       f"'CONTATO ATIVO': {res.ignorados_contato_ativo}.")

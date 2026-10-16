@@ -1,33 +1,32 @@
 """Leitura de registros do arquivo ACIONAMENTOS (somente leitura)."""
-import warnings
-
-from openpyxl import load_workbook
-
 import mapeamento as m
+from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import vazio
 
 
 def ler_registros(caminho, origens):
     """Gera (título_aba, nº_linha, registro) para cada linha com algum dado.
 
-    'registro' é um dict {campo lógico: valor}. Linhas totalmente vazias são ignoradas.
+    O formato do registro lógico permanece igual ao usado pelo processamento.
+    Calamine é usado para .xlsx, .xlsm e .xlsb; o workbook nunca é salvo.
     """
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        wb = load_workbook(caminho, read_only=True, data_only=True)
-    try:
-        for ws in wb.worksheets:
-            chave = m.chave_aba_origem(ws.title)
+    with abrir_excel(caminho) as workbook:
+        for titulo in workbook.sheet_names:
+            chave = m.chave_aba_origem(titulo)
             info = origens.get(chave)
             if not info:
                 continue
-            for num, valores in enumerate(
-                    ws.iter_rows(min_row=info.linha_cabecalho + 1, values_only=True),
-                    info.linha_cabecalho + 1):
-                registro = {campo: (valores[i] if i < len(valores) else None)
-                            for campo, i in info.colunas.items()}
-                if all(vazio(v) for v in registro.values()):
+
+            dataframe = ler_aba(workbook, titulo)
+            # A linha do cabeçalho é baseada em numeração Excel (1-based); o
+            # índice correspondente no DataFrame é, portanto, esse valor - 1.
+            for numero, valores in enumerate(linhas_dataframe(dataframe), 1):
+                if numero <= info.linha_cabecalho:
                     continue
-                yield info.titulo, num, registro
-    finally:
-        wb.close()
+                registro = {
+                    campo: (valores[indice] if indice < len(valores) else None)
+                    for campo, indice in info.colunas.items()
+                }
+                if all(vazio(valor) for valor in registro.values()):
+                    continue
+                yield info.titulo, numero, registro

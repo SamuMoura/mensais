@@ -20,8 +20,9 @@ from openpyxl.utils.cell import column_index_from_string, get_column_letter, ran
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
 
 import mapeamento as m
-from processamento import simular
-from texto import normalizar
+from processamento import (Ocorrencia, converter_cpf, converter_data,
+                           converter_dias_uteis, simular)
+from texto import limpar, normalizar
 from validacao import ErroValidacao, validar
 
 _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -209,6 +210,55 @@ class FormulaExcel(str):
     """Fórmula OOXML sem o sinal de igual inicial."""
 
 
+def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado):
+    """Resolve um cabeçalho do modelo sem presumir a ordem das colunas."""
+    campo = m.campo_gravacao(destino, cabecalho)
+    if campo is None or campo == "campo_vazio":
+        return None
+    campos = registro.campos or {}
+
+    if campo == "observacoes_medicfacil":
+        if normalizar(campos.get("motivo")) != normalizar("DÚVIDAS E INFORMAÇÕES"):
+            return None
+        campo = "submotivo"
+    elif campo == "submotivo_duvidas":
+        if normalizar(campos.get("motivo")) != normalizar("DÚVIDAS E INFORMAÇÕES"):
+            return None
+        campo = "submotivo"
+    elif campo == "comentario_calculado":
+        campo = "comentario_calculado"
+
+    valor = campos.get(campo)
+    if campo == "reducao_formula":
+        colunas = {normalizar(nome): indice for nome, indice in info.colunas.items()}
+        coluna_particular = colunas.get("valor particular")
+        coluna_rede = next((colunas[n] for n in (
+            "valor e+", "valor rms", "valor redemais - (confirmado)") if n in colunas), None)
+        if coluna_particular is None or coluna_rede is None:
+            raise ValueError(
+                f"Não foi possível calcular a redução em '{info.aba}': "
+                "faltam as colunas Valor Particular e Valor E+/RMS/Redemais."
+            )
+        letra_particular = get_column_letter(coluna_particular)
+        letra_rede = get_column_letter(coluna_rede)
+        return FormulaExcel(
+            f"({letra_particular}{numero_linha}-{letra_rede}{numero_linha})/"
+            f"{letra_particular}{numero_linha}"
+        )
+
+    if campo == "cpf":
+        valor, _ = converter_cpf(valor)
+    elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne"}:
+        valor, aviso = converter_data(valor)
+        if aviso:
+            resultado.avisos.append(Ocorrencia(registro.aba_origem, registro.linha_origem, aviso))
+    elif campo == "tempo_resposta":
+        valor, aviso = converter_dias_uteis(valor)
+        if aviso:
+            resultado.avisos.append(Ocorrencia(registro.aba_origem, registro.linha_origem, aviso))
+    return limpar(valor)
+
+
 def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
     """Preserva coordenada/estilo e substitui apenas o conteúdo da célula."""
     for chave in ("cm", "vm", "ph"):
@@ -311,7 +361,7 @@ def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_
 
 
 def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
-                        resolver_estilo_data):
+                        resolver_estilo_data, resultado):
     original_xml = zipfile.read(caminho)
     root = _xml_ler(original_xml)
     sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
@@ -326,12 +376,7 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
         anteriores = [n for n in por_numero if n < primeira]
         modelo = por_numero[max(anteriores)] if anteriores else None
 
-    nomes_colunas = {
-        "ATENDIMENTOS": m.COLUNAS_ATENDIMENTOS,
-        "ONLINE": m.COLUNAS_ONLINE,
-        "AGENDAMENTO": m.COLUNAS_AGENDAMENTO,
-        "CONTATOS_ATIVOS": m.COLUNAS_CONTATOS_ATIVOS,
-    }[destino]
+    nomes_colunas = list(info.colunas)
     celulas_modelo = {}
     # Encontra, por coluna, o estilo da última célula que tinha valor real.
     # A planilha contém linhas vazias pré-formatadas com formatos inconsistentes
@@ -344,13 +389,10 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
                 celulas_modelo[column_index_from_string(letras)] = cell
     for indice, registro in enumerate(registros):
         linha_destino = primeira + indice
-        valores = list(registro.valores)
-        if destino == "AGENDAMENTO":
-            colunas_map = dict(info.colunas)
-            coluna_particular = get_column_letter(colunas_map["Valor Particular"])
-            coluna_rede = get_column_letter(colunas_map["Valor E+"])
-            formula = f"({coluna_particular}{linha_destino}-{coluna_rede}{linha_destino})/{coluna_particular}{linha_destino}"
-            valores[-1] = FormulaExcel(formula)
+        valores = [
+            _valor_gravacao(destino, nome, registro, info, linha_destino, resultado)
+            for nome in nomes_colunas
+        ]
         _linha_para_xml(
             root, linha_destino, info.colunas, valores,
             modelo, nomes_colunas, epoch, resolver_estilo_data, celulas_modelo,
@@ -402,8 +444,12 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
         raise FileNotFoundError(f"A pasta de saída não existe: {saida.parent}")
 
     resultado = simular(str(relatorio), str(origem), str(saida), selecao=selecao)
-    validacao = validar(str(relatorio), str(origem), str(saida))
+    validacao = validar(str(relatorio), str(origem), str(saida), somente_leitura=True)
     validacao.levantar_se_erro()
+    if not validacao.gravacao_suportada:
+        raise ErroValidacao(validacao.avisos or [
+            "A gravação exige um relatório de entrada .xlsx compatível com os quatro layouts reconhecidos."
+        ])
 
     try:
         with ZipFile(relatorio, "r") as origem_zip:
@@ -425,7 +471,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                 _, caminho_planilha = correspondencia
                 substituicoes.update(_atualizar_planilha(
                     origem_zip, caminho_planilha, info, registros, chave, epoch,
-                    resolver_estilo_data,
+                    resolver_estilo_data, resultado,
                 ))
             styles_xml = styles_atualizados()
             if styles_xml is not None:

@@ -3,13 +3,14 @@
 Interface gráfica:   python main.py
 
 Linha de comando (o cliente é SEMPRE obrigatório, para não misturar clientes):
-  Listar clientes do arquivo:
-      python main.py --listar-clientes ACIONAMENTOS.xlsx
+  Listar clientes do arquivo (.xlsx, .xlsm ou .xlsb):
+      python main.py --listar-clientes ACIONAMENTOS.xlsb
   Simular (não grava nada):
-      python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx --cliente "CARDIF"
+      python main.py --simular RELATORIO.xlsb ACIONAMENTOS.xlsx --cliente "CARDIF"
       python main.py --simular RELATORIO.xlsx ACIONAMENTOS.xlsx --cliente "E+SAUDE" --grupo PLUGIN
-  Gravar uma nova cópia:
+  Gravar uma nova cópia XLSX nos quatro layouts:
       python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx --cliente "CARDIF" [--sobrescrever]
+      (se RELATORIO estiver em .xlsb, salve-o como .xlsx no Excel antes)
 """
 import argparse
 import sys
@@ -17,11 +18,12 @@ import sys
 
 def _criar_parser():
     p = argparse.ArgumentParser(prog="main.py", description="Automação do Relatório de Qualidade")
-    p.add_argument("--listar-clientes", metavar="ACIONAMENTOS", help="lista clientes e grupos disponíveis")
+    p.add_argument("--listar-clientes", metavar="ACIONAMENTOS",
+                   help="lista clientes e grupos disponíveis (.xlsx, .xlsm ou .xlsb)")
     p.add_argument("--simular", nargs=2, metavar=("RELATORIO", "ACIONAMENTOS"),
                    help="simula a importação sem gravar")
     p.add_argument("--gravar", nargs=3, metavar=("RELATORIO", "ACIONAMENTOS", "SAIDA"),
-                   help="grava uma nova cópia .xlsx do relatório")
+                   help="grava uma nova cópia .xlsx nos quatro layouts reconhecidos; o modelo de entrada deve ser .xlsx")
     p.add_argument("--cliente", help="cliente do relatório (obrigatório em --simular/--gravar)")
     p.add_argument("--grupo", default="", help="grupo de contratos (ex.: PLUGIN, 77MED, BENEMED, BOAVI na E+ SAUDE)")
     p.add_argument("--sobrescrever", action="store_true", help="permite substituir uma saída existente")

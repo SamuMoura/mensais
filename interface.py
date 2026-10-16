@@ -52,13 +52,10 @@ class App(ttk.Frame):
         self._todos_rotulos_cliente = []
         self._ultimo_resultado = None
         self._selecao_simulada = None
-        for variavel in (self.var_relatorio, self.var_origem, self.var_saida,
-                         self.var_cliente, self.var_grupo):
-            variavel.trace_add("write", self._entrada_alterada)
-        self.var_origem.trace_add("write", self._origem_alterada)
+        self._conectar_observadores()
 
-        self._linha_arquivo(0, "Relatório de Qualidade (.xlsx):", self.var_relatorio, self._escolher_relatorio)
-        self._linha_arquivo(1, "ACIONAMENTOS (.xlsx):", self.var_origem, self._escolher_origem)
+        self._linha_arquivo(0, "Relatório (.xlsx, .xlsm ou .xlsb):", self.var_relatorio, self._escolher_relatorio)
+        self._linha_arquivo(1, "ACIONAMENTOS (.xlsx, .xlsm ou .xlsb):", self.var_origem, self._escolher_origem)
         self._linha_arquivo(2, "Salvar resultado como (.xlsx):", self.var_saida, self._escolher_saida)
         self._montar_selecao_cliente(3)
 
@@ -71,8 +68,9 @@ class App(ttk.Frame):
         self.btn_gravar = ttk.Button(botoes, text="3. Gravar nova cópia", command=self._gravar, state="disabled")
         self.btn_gravar.pack(side="left")
 
-        ttk.Label(self, foreground="#555555", text=(
-            "A simulação não altera arquivos. A gravação cria uma nova cópia .xlsx do relatório.")
+        ttk.Label(self, foreground="#555555", wraplength=1000, justify="left", text=(
+            "A simulação não altera arquivos. XLSB pode ser lido/simulado; para gravar, salve o modelo "
+            "como XLSX no Excel. A saída da aplicação é XLSX; se necessário, converta-a manualmente para XLSB.")
         ).grid(row=5, column=0, columnspan=3, sticky="w")
 
         self.abas = ttk.Notebook(self)
@@ -139,6 +137,18 @@ class App(ttk.Frame):
         self.lbl_cliente_info.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     # ------------------------------------------------------- seleção de cliente
+    def _conectar_observadores(self):
+        """Só os dados da simulação invalidam o resultado; a saída pode mudar."""
+        for variavel in (self.var_relatorio, self.var_origem,
+                         self.var_cliente, self.var_grupo):
+            variavel.trace_add("write", self._entrada_alterada)
+        self.var_saida.trace_add("write", self._saida_alterada)
+        self.var_origem.trace_add("write", self._origem_alterada)
+
+    def _saida_alterada(self, *_):
+        """Atualiza a habilitação de gravação sem invalidar a simulação válida."""
+        self._atualizar_botao_gravar()
+
     def _origem_alterada(self, *_):
         """Trocou o arquivo ACIONAMENTOS: a lista de clientes anterior deixa de valer."""
         self._catalogo = None
@@ -283,7 +293,7 @@ class App(ttk.Frame):
     def _escolher_origem(self):
         caminho = filedialog.askopenfilename(
             title="Selecione o arquivo ACIONAMENTOS",
-            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm"), ("Todos os arquivos", "*.*")])
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
         if caminho:
             self.var_origem.set(caminho)
             self._carregar_clientes()
@@ -326,6 +336,8 @@ class App(ttk.Frame):
 
     def _atualizar_botao_gravar(self):
         habilitar = (self._resultado_pronto and not self._ocupado
+                     and self._ultimo_resultado is not None
+                     and self._ultimo_resultado.gravacao_suportada
                      and self._selecao_atual() is not None
                      and bool(self.var_relatorio.get().strip())
                      and bool(self.var_origem.get().strip()) and bool(self.var_saida.get().strip()))
@@ -345,7 +357,7 @@ class App(ttk.Frame):
         self._atualizar_botao_gravar()
         self._limpar_tabelas()
         try:
-            v = validar(*self._parametros())
+            v = validar(*self._parametros(), somente_leitura=True)
         except Exception as exc:  # falha inesperada: nunca deixar a janela “morrer” em silêncio
             self._falha_inesperada(exc)
             return
@@ -404,6 +416,14 @@ class App(ttk.Frame):
         selecao = self._selecao_simulada
         if not self._resultado_pronto or res is None or selecao is None:
             messagebox.showwarning(TITULO, "Faça uma simulação válida antes de gravar.")
+            return
+        if not res.gravacao_suportada:
+            messagebox.showinfo(
+                TITULO,
+                "Para gravar, o modelo de entrada precisa estar em .xlsx. Se o relatório estiver "
+                "em .xlsb, abra-o no Excel e use 'Salvar como' > 'Pasta de Trabalho do Excel (.xlsx)'. "
+                "A aplicação produzirá uma nova cópia .xlsx.",
+            )
             return
         if not saida:
             messagebox.showwarning(TITULO, "Selecione o caminho da nova cópia .xlsx.")

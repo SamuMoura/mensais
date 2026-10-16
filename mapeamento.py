@@ -42,7 +42,54 @@ DESTINOS = {
     "CONTATOS_ATIVOS": (ABA_CONTATOS_ATIVOS, COLUNAS_CONTATOS_ATIVOS),
 }
 
-# ------------------------------------------------------------------ origem
+# -------------------------------------------------- aliases de destino e origem
+# Aliases dos títulos de destino encontrados nos quatro modelos fornecidos.
+ALIAS_ABA_DESTINO = {
+    "ATENDIMENTOS": (ABA_ATENDIMENTOS, "Detalhado"),
+    "ONLINE": (ABA_ONLINE, "Consultas online", "Teleconsultas"),
+    "AGENDAMENTO": (ABA_AGENDAMENTO, "Agendamentos e Orçamentos"),
+    "CONTATOS_ATIVOS": (
+        ABA_CONTATOS_ATIVOS,
+        "Base Contato Ativos",
+        "Base Contato Ativo",
+        "Contato Ativo",
+        "Base Contatos Ativos",
+    ),
+}
+
+# Campos mínimos para reconhecer cada aba na leitura/simulação. Os layouts de
+# gravação são resolvidos separadamente por cabeçalho nos mapas abaixo.
+ESQUEMA_LEITURA_DESTINO = {
+    "ATENDIMENTOS": {
+        "Data": ("Data", "Data Criação"),
+        "Programa": ("Programa", "Plano"),
+        "Nome": ("Nome",),
+        "CPF": ("CPF",),
+    },
+    "ONLINE": {
+        "Data da consulta": ("Data da consulta", "Data"),
+        "Especialidade": ("Especialidade", "Especialidades"),
+        "Nome": ("Nome",),
+        "CPF": ("CPF",),
+        "Programa": ("Programa", "Plano"),
+    },
+    "AGENDAMENTO": {
+        "Data": ("Data", "Data Criação"),
+        "Programa": ("Programa", "Plano"),
+        "Nome": ("Nome",),
+        "CPF": ("CPF",),
+    },
+    "CONTATOS_ATIVOS": {
+        "Data": ("Data", "Data Criação"),
+        "Canal de Contato": ("Canal de Contato", "Canal Contato", "Canal"),
+        "Programa": ("Programa", "Plano"),
+        "Nome": ("Nome",),
+        "CPF": ("CPF",),
+        "Motivo do contato": ("Motivo do contato", "Tipo Solicitação"),
+        "Comentários": ("Comentários", "Comentário", "Observações"),
+    },
+}
+
 # Aliases de abas de origem (nome normalizado -> nome de exibição).
 ABAS_ORIGEM = {
     "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS",
@@ -83,6 +130,14 @@ CAMPOS_ORIGEM = {
     "valor_rede_mais": ["valor rede mais"],
     "protocolo": ["protocolo"],
     "comentarios": ["comentario", "comentarios"],
+    "cancelamento_motivo": ["cancelamento motivo"],
+    "prestador_confirmado": ["prestador - (confirmado)"],
+    "cidade_estado_confirmado": ["cidade estado - (confirmado)"],
+    "data_confirmada": ["data - (confirmada)"],
+    "prestador_pne": ["prestador - (pne)"],
+    "cidade_estado_pne": ["cidade estado - (pne)"],
+    "data_hora_pne": ["data hora - (pne)"],
+    "data_adesao": ["data adesao"],
     # Filtro por cliente: 'Cliente'/'Cliente Contrato' (ACIONAMENTOS, AGENDAMENTOS,
     # CONTATO ATIVO) ou 'CLIENTE'/'CONTRATO' (TELESSAÚDE).
     "cliente": ["cliente"],
@@ -103,8 +158,12 @@ OBRIGATORIOS = {
                                  "cidade", "uf", "motivo", "comentarios"] + _CLIENTE,
 }
 OPCIONAIS = {
-    "acionamentos": [],
-    "agendamentos": [],
+    "acionamentos": ["protocolo", "status", "cancelamento_motivo",
+                     "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
+                     "prestador_pne", "cidade_estado_pne", "data_hora_pne", "data_adesao"],
+    "agendamentos": ["protocolo", "status", "cancelamento_motivo",
+                     "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
+                     "prestador_pne", "cidade_estado_pne", "data_hora_pne", "data_adesao"],
     "telessaude": ["submotivo"],
     "contato ativo e cobranca": [],
 }
@@ -162,6 +221,71 @@ MAPA_CONTATOS_ATIVOS = [
     ("Motivo do contato", "motivo"),
     ("Comentários", "comentarios"),
 ]
+
+# Mapeamento de cabeçalhos reais de destino para campos lógicos da origem.
+# O mapa é específico por destino, pois nomes como "Observações" têm regras
+# diferentes em Atendimentos, Online e Contatos Ativos.
+_MAPA_CABECALHOS_GRAVACAO = {
+    "ATENDIMENTOS": {
+        "Data": "data", "Data Criação": "data",
+        "Canal de Contato": "canal", "Canal": "canal",
+        "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
+        "Nome": "nome", "CPF": "cpf", "Tipo Usuário": "tipo_usuario",
+        "Cidade": "cidade", "UF": "uf", "Motivo do contato": "motivo",
+        "Tipo Solicitação": "motivo", "Comentários": "comentario_calculado",
+        "Observações": "observacoes_medicfacil", "Especialidade": "especialidade",
+        "Especialidades": "especialidade", "Protocolo": "protocolo",
+        "Sub-Motivo Dúvidas e Informações": "submotivo_duvidas",
+    },
+    "ONLINE": {
+        "Data da consulta": "data", "Data": "data",
+        "Canal": "canal", "Canal de Contato": "canal", "Contrato": "contrato",
+        "Programa": "programa", "Plano": "programa", "Nome": "nome", "CPF": "cpf",
+        "Benemed": "tipo_usuario", "Tipo Usuário": "tipo_usuario",
+        "Especialidade": "especialidade", "Especialidades": "especialidade",
+        "Observação": "status", "Observações": "status",
+    },
+    "AGENDAMENTO": {
+        "Protocolo": "protocolo", "Data": "data", "Data Criação": "data",
+        "Canal de Contato": "canal", "Canal Contato": "canal",
+        "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
+        "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
+        "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
+        "Especialidades": "especialidade", "Especialidade": "especialidade",
+        "Data de Resposta": "data_resposta", "Data envio ao cliente": "data_resposta",
+        "Tempo de Resposta (Dias Úteis)": "tempo_resposta", "SLA retorno em dias úteis": "tempo_resposta",
+        "Valor Particular": "valor_particular", "Valor Particular - (Confirmado)": "valor_particular",
+        "Valor E+": "valor_rede_mais", "Valor RMS": "valor_rede_mais",
+        "Valor Redemais - (Confirmado)": "valor_rede_mais", "(%) Redução": "reducao_formula",
+        "Status": "status", "Cancelamento Motivo": "cancelamento_motivo",
+        "Prestador - (Confirmado)": "prestador_confirmado",
+        "Cidade Estado - (Confirmado)": "cidade_estado_confirmado",
+        "Data - (Confirmada)": "data_confirmada",
+        "Prestador - (PNE)": "prestador_pne", "Cidade Estado - (PNE)": "cidade_estado_pne",
+        "Data Hora - (PNE)": "data_hora_pne",
+        "Vlr Particular - (PNE)": "campo_vazio", "Vlr Particular- (PNE)": "campo_vazio",
+        "Vlr RMS - (PNE)": "campo_vazio", "Vlr Rms - (PN E)": "campo_vazio",
+        "Data Adesão": "campo_vazio",
+    },
+    "CONTATOS_ATIVOS": {
+        "Protocolo": "protocolo", "Data": "data", "Data Criação": "data",
+        "Canal de Contato": "canal", "Canal Contato": "canal", "Canal": "canal",
+        "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
+        "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
+        "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
+        "Comentários": "comentarios", "Comentário": "comentarios",
+    },
+}
+
+MAPA_CABECALHOS_GRAVACAO = {
+    destino: {normalizar(cabecalho): campo for cabecalho, campo in mapa.items()}
+    for destino, mapa in _MAPA_CABECALHOS_GRAVACAO.items()
+}
+
+
+def campo_gravacao(destino: str, cabecalho: str):
+    """Resolve o cabeçalho real de destino para o campo lógico aprovado."""
+    return MAPA_CABECALHOS_GRAVACAO.get(destino, {}).get(normalizar(cabecalho))
 
 
 # ------------------------------------------------------ clientes e contratos
