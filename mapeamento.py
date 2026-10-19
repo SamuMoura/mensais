@@ -92,10 +92,10 @@ ESQUEMA_LEITURA_DESTINO = {
 
 # Aliases de abas de origem (nome normalizado -> nome de exibição).
 ABAS_ORIGEM = {
-    "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS",
+    "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS", 
     "agendamentos": "AGENDAMENTOS", "agendamento": "AGENDAMENTOS",
-    "telessaude": "TELESSAÚDE", "telesaude": "TELESSAÚDE",
-    "contato ativo e cobranca": "CONTATO ATIVO E COBRANÇA",
+    "telessaude": "TELESSAÚDE", "telesaude": "TELESSAÚDE", 
+    "contato ativo e cobranca": "CONTATO ATIVO E COBRANÇA", 
 }
 ABAS_ORIGEM_ESPERADAS = {
     "acionamentos": "ACIONAMENTOS",
@@ -108,6 +108,9 @@ ABAS_ORIGEM_ESPERADAS = {
 # Na planilha real, a coluna chamada “Benemed” aparece como “Tipo Usuário”.
 ALIAS_DESTINO = {
     "Benemed": ("Benemed", "Tipo Usuário"),
+    "Detalhado" : "ACIONAMENTOS",
+    "Teleconsulta" : "TELESSAÚDE",
+    "Contato Ativo" : "CONTATO ATIVO E COBRANÇA",
 }
 
 # Campo lógico -> cabeçalhos aceitos na origem (normalizados), por prioridade.

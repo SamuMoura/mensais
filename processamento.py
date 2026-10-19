@@ -9,7 +9,7 @@ import mapeamento as m
 import regras
 from leitura import ler_registros
 from texto import compactar, limpar, normalizar, vazio
-from validacao import ErroValidacao, validar
+from validacao import ErroValidacao, entradas_inalteradas, validar
 
 
 class LinhaSaida(NamedTuple):
@@ -42,6 +42,7 @@ class Resultado:
     gravacao_suportada: bool = True                    # formato/layout aceito pelo gravador atual
     lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
     linha_livre: dict = field(default_factory=dict)    # chave do destino -> linha
+    validacao: object = None                           # snapshot reutilizável para gravação
 
     @property
     def total_lidos(self):
@@ -162,7 +163,8 @@ def _conferir_programas(res, validacao, programas):
             f"{len(novos)} Programa(s) ainda não existem no relatório: {exemplo}."))
 
 
-def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None) -> Resultado:
+def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
+            validacao_previa=None) -> Resultado:
     """Valida, lê, filtra pelo cliente selecionado e classifica.
 
     NÃO grava nem altera nenhum arquivo. 'selecao' (filtro.Selecao) é obrigatória:
@@ -172,10 +174,17 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None)
     if erros_selecao:
         raise ErroValidacao(erros_selecao)
 
-    validacao = validar(caminho_relatorio, caminho_origem, caminho_saida, somente_leitura=True)
+    if validacao_previa is None:
+        validacao = validar(caminho_relatorio, caminho_origem, caminho_saida, somente_leitura=True)
+    else:
+        if not entradas_inalteradas(validacao_previa, caminho_relatorio, caminho_origem):
+            raise ErroValidacao([
+                "Os arquivos de entrada mudaram desde a validação. Valide-os novamente antes de simular."
+            ])
+        validacao = validacao_previa
     validacao.levantar_se_erro()
 
-    res = Resultado(selecao=selecao)
+    res = Resultado(selecao=selecao, validacao=validacao)
     res.gravacao_suportada = validacao.gravacao_suportada
     res.linha_livre = {k: d.primeira_linha_livre for k, d in validacao.destinos.items()}
     res.avisos.extend(Ocorrencia("(arquivos)", 0, a) for a in validacao.avisos)
@@ -229,6 +238,10 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None)
 
     filtro.verificar_resultado(res, selecao)
     _conferir_programas(res, validacao, programas)
+    if not entradas_inalteradas(validacao, caminho_relatorio, caminho_origem):
+        raise ErroValidacao([
+            "Um arquivo de entrada foi alterado durante a simulação. Repita a validação e a simulação."
+        ])
     return res
 
 
@@ -258,8 +271,8 @@ def formatar_resumo(res: Resultado) -> str:
     linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('CONTATOS_ATIVOS', '?')})")
     if not res.gravacao_suportada:
-        linhas.append("  - Para gravar, o modelo de entrada deve estar em .xlsx; salve uma cópia .xlsx "
-                      "no Excel se o arquivo atual estiver em .xlsb. A saída gerada também será .xlsx.")
+        linhas.append("  - Gravação indisponível: o formato ou layout do relatório não atende ao contrato "
+                      "de gravação. Revise os avisos acima e valide novamente os arquivos.")
     if res.ignorados_contato_ativo:
         linhas.append("  - Contatos ativos ignorados por Tipo Solicitação diferente de "
                       f"'CONTATO ATIVO': {res.ignorados_contato_ativo}.")

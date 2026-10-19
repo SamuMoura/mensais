@@ -20,10 +20,12 @@ from openpyxl.utils.cell import column_index_from_string, get_column_letter, ran
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
 
 import mapeamento as m
+from conversao import (ConversaoFormatoError, converter_xlsb_para_xlsx,
+                       diretorio_temporario)
 from processamento import (Ocorrencia, converter_cpf, converter_data,
                            converter_dias_uteis, simular)
 from texto import limpar, normalizar
-from validacao import ErroValidacao, validar
+from validacao import ErroValidacao, entradas_inalteradas, validar
 
 _NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 _NS_REL_DOC = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -299,22 +301,19 @@ def _celula_tem_conteudo(celula):
     return False
 
 
-def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_colunas, epoch,
-                    resolver_estilo_data, celulas_modelo):
-    sheet_data = sheet_root.find(_q(_NS_MAIN, "sheetData"))
-    existentes = {
-        int(row.get("r")): row
-        for row in sheet_data.findall(_q(_NS_MAIN, "row"))
-        if row.get("r", "").isdigit()
-    }
-    row = existentes.get(numero)
+def _linha_para_xml(sheet_data, numero, colunas_destino, valores, modelo, nomes_colunas, epoch,
+                    resolver_estilo_data, celulas_modelo, por_numero):
+    # ``por_numero`` é construído uma única vez por aba. Antes, este índice e a
+    # ordenação completa de ``sheetData`` eram refeitos para cada registro,
+    # tornando a gravação O(registros x linhas_da_aba) em modelos grandes.
+    row = por_numero.get(numero)
     if row is None:
         row = deepcopy(modelo) if modelo is not None else ET.Element(_q(_NS_MAIN, "row"))
         row.set("r", str(numero))
         # A linha anterior serve só de molde: não copiar seus valores/formulas.
         for celula in list(row.findall(_q(_NS_MAIN, "c"))):
             row.remove(celula)
-        existentes[numero] = row
+        por_numero[numero] = row
         sheet_data.append(row)
 
     celulas = {}
@@ -353,13 +352,6 @@ def _linha_para_xml(sheet_root, numero, colunas_destino, valores, modelo, nomes_
         cols = [column_index_from_string("".join(ch for ch in c.get("r", "") if ch.isalpha())) for c in cells]
         row.set("spans", f"{min(cols)}:{max(cols)}")
 
-    linhas = list(sheet_data.findall(_q(_NS_MAIN, "row")))
-    for item in linhas:
-        sheet_data.remove(item)
-    linhas.sort(key=lambda item: int(item.get("r", "0")))
-    sheet_data.extend(linhas)
-
-
 def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
                         resolver_estilo_data, resultado):
     original_xml = zipfile.read(caminho)
@@ -394,9 +386,19 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
             for nome in nomes_colunas
         ]
         _linha_para_xml(
-            root, linha_destino, info.colunas, valores,
+            sheet_data, linha_destino, info.colunas, valores,
             modelo, nomes_colunas, epoch, resolver_estilo_data, celulas_modelo,
+            por_numero,
         )
+
+    # Novas linhas são anexadas durante o loop. Ordena uma única vez para
+    # preservar a exigência do OOXML sem custo quadrático.
+    linhas = list(sheet_data.findall(_q(_NS_MAIN, "row")))
+    linhas.sort(key=lambda item: int(item.get("r", "0")))
+    for item in list(sheet_data):
+        if item.tag == _q(_NS_MAIN, "row"):
+            sheet_data.remove(item)
+    sheet_data.extend(linhas)
 
     ultimo_novo = primeira + len(registros) - 1 if registros else primeira - 1
     dimension = root.find(_q(_NS_MAIN, "dimension"))
@@ -421,7 +423,130 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
     return alteracoes
 
 
-def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False, selecao=None):
+def _atualizar_planilha_em_fluxo(zipfile, caminho, info, registros, destino, epoch,
+                                  resolver_estilo_data, resultado):
+    """Acrescenta registros sem materializar a aba inteira em ``ElementTree``.
+
+    Modelos convertidos de XLSB podem ter dezenas de milhares de linhas e muitos
+    megabytes de XML. A versão baseada em ElementTree cria uma árvore completa e
+    depois serializa novamente toda a aba, elevando muito o consumo de memória.
+    Como os registros novos são gravados no final da área ocupada, basta localizar
+    o ``sheetData`` e inserir as novas linhas imediatamente antes de seu fechamento.
+    """
+    original_xml = zipfile.read(caminho)
+    fechamento = re.search(rb"</(?:[A-Za-z_][\w.-]*:)?sheetData\s*>", original_xml)
+    if fechamento is None:
+        raise ValueError(f"A aba XML '{info.aba}' não contém sheetData.")
+
+    primeira = info.primeira_linha_livre
+    modelo_raw = None
+    ultimo_anterior = -1
+    # Procura apenas o molde necessário; não guarda a lista de linhas da aba.
+    for correspondencia in re.finditer(rb"<row\b[^>]*\br=[\"'](\d+)[\"'][^>]*>.*?</row\s*>",
+                                       original_xml, flags=re.DOTALL):
+        numero = int(correspondencia.group(1))
+        if numero < primeira and numero > ultimo_anterior:
+            ultimo_anterior = numero
+            modelo_raw = correspondencia.group(0)
+        if numero >= primeira:
+            break
+    # Linhas de arquivos convertidos frequentemente usam atributos como
+    # ``x14ac:dyDescent``. Esses namespaces são declarados na raiz da worksheet,
+    # não na própria linha; portanto, a linha não pode ser parseada isoladamente.
+    # Envolvê-la na abertura original preserva todas as declarações de prefixo.
+    abertura_worksheet = re.search(
+        rb"<(?:[A-Za-z_][\w.-]*:)?worksheet\b[^>]*>", original_xml
+    )
+    if modelo_raw and abertura_worksheet:
+        molde_envolvido = (abertura_worksheet.group(0) + modelo_raw +
+                           b"</worksheet>")
+        modelo = _xml_ler(molde_envolvido).find(_q(_NS_MAIN, "row"))
+    else:
+        modelo = _xml_ler(modelo_raw) if modelo_raw else ET.Element(_q(_NS_MAIN, "row"))
+    if modelo_raw:
+        modelo.set("r", str(primeira))
+        for celula in list(modelo.findall(_q(_NS_MAIN, "c"))):
+            modelo.remove(celula)
+
+    # Usa o molde original para conservar estilos, sem guardar a árvore da aba.
+    molde_estilo = None
+    if modelo_raw and abertura_worksheet:
+        molde_estilo = _xml_ler(molde_envolvido).find(_q(_NS_MAIN, "row"))
+    celulas_modelo = {}
+    if molde_estilo is not None:
+        for cell in molde_estilo.findall(_q(_NS_MAIN, "c")):
+            letras = "".join(ch for ch in cell.get("r", "") if ch.isalpha())
+            if letras and _celula_tem_conteudo(cell):
+                celulas_modelo[column_index_from_string(letras)] = cell
+
+    linhas_novas = {}
+    for indice, registro in enumerate(registros):
+        linha_destino = primeira + indice
+        valores = [
+            _valor_gravacao(destino, nome, registro, info, linha_destino, resultado)
+            for nome in info.colunas
+        ]
+        linha_container = ET.Element(_q(_NS_MAIN, "sheetData"))
+        por_numero = {}
+        _linha_para_xml(
+            linha_container, linha_destino, info.colunas, valores,
+            modelo, list(info.colunas), epoch, resolver_estilo_data,
+            celulas_modelo, por_numero,
+        )
+        linhas_novas[linha_destino] = ET.tostring(
+            por_numero[linha_destino], encoding="utf-8")
+
+    antes = original_xml[:fechamento.start()]
+    depois = original_xml[fechamento.start():]
+    # Modelos convertidos de XLSB costumam conter uma cauda extensa de linhas
+    # vazias apenas com formatação. Se a linha de destino já existir, substitua-a;
+    # anexar outra linha com o mesmo r=... faz o Excel reparar/remover células.
+    padrao_linha = re.compile(
+        rb"<row\b(?P<atributos>[^>]*)\br=[\"'](?P<numero>\d+)[\"'][^>]*>.*?</row\s*>",
+        flags=re.DOTALL,
+    )
+    substituidas = set()
+
+    def substituir_linha(match):
+        numero = int(match.group("numero"))
+        nova = linhas_novas.get(numero)
+        if nova is None:
+            return match.group(0)
+        substituidas.add(numero)
+        return nova
+
+    antes = padrao_linha.sub(substituir_linha, antes)
+    faltantes = [linhas_novas[n] for n in sorted(linhas_novas) if n not in substituidas]
+    dimension = re.search(rb"(<dimension\b[^>]*\bref=[\"'][^\"']*[\"'])", antes)
+    ultimo_novo = primeira + len(registros) - 1 if registros else primeira - 1
+    if dimension is not None and ultimo_novo >= primeira:
+        trecho = dimension.group(1)
+        texto = trecho.decode("utf-8")
+        referencia = re.search(r"ref=([\"'])([^\"']+)\1", texto)
+        if referencia:
+            atualizada = _atualizar_referencia(referencia.group(2), ultimo_novo)
+            novo_trecho = texto[:referencia.start(2)] + atualizada + texto[referencia.end(2):]
+            antes = antes[:dimension.start(1)] + novo_trecho.encode("utf-8") + antes[dimension.end(1):]
+
+    conteudo = antes + b"".join(faltantes) + depois
+    alteracoes = {caminho: conteudo}
+    arquivo_tabela = _arquivo_tabela(zipfile, caminho, info.tabela) if info.tabela else None
+    if arquivo_tabela:
+        original_table = zipfile.read(arquivo_tabela)
+        table_root = _xml_ler(original_table)
+        ref = table_root.get("ref")
+        if ref and ultimo_novo > range_boundaries(ref)[3]:
+            nova_ref = _atualizar_referencia(ref, ultimo_novo)
+            table_root.set("ref", nova_ref)
+            auto_filter = table_root.find(_q(_NS_MAIN, "autoFilter"))
+            if auto_filter is not None:
+                auto_filter.set("ref", nova_ref)
+        alteracoes[arquivo_tabela] = _xml_serializar(table_root, original_table)
+    return alteracoes
+
+
+def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
+           selecao=None, resultado_previo=None):
     """Acrescenta dados em uma cópia .xlsx e devolve o resultado processado.
 
     O relatório e a origem nunca são alterados. Para um destino já existente,
@@ -436,23 +561,49 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
         raise ValueError("O arquivo de saída precisa ter extensão .xlsx.")
     if saida == relatorio or saida == origem:
         raise ErroValidacao(["O arquivo de saída não pode ser igual a nenhum dos arquivos de entrada."])
-    if relatorio.suffix.lower() != ".xlsx":
-        raise ValueError("Para preservar todos os componentes, o relatório de entrada precisa estar em .xlsx.")
+    if relatorio.suffix.lower() not in {".xlsx", ".xlsb"}:
+        raise ValueError("O relatório de entrada precisa estar em .xlsx ou .xlsb.")
     if saida.exists() and not sobrescrever:
         raise FileExistsError(f"O arquivo de saída já existe: {saida}")
     if not saida.parent.is_dir():
         raise FileNotFoundError(f"A pasta de saída não existe: {saida.parent}")
 
-    resultado = simular(str(relatorio), str(origem), str(saida), selecao=selecao)
-    validacao = validar(str(relatorio), str(origem), str(saida), somente_leitura=True)
+    resultado = resultado_previo or simular(
+        str(relatorio), str(origem), str(saida), selecao=selecao)
+    if resultado.selecao != selecao:
+        raise ErroValidacao([
+            "A seleção de cliente mudou desde a simulação. Simule novamente antes de gravar."
+        ])
+    validacao = resultado.validacao
+    if not entradas_inalteradas(validacao, str(relatorio), str(origem)):
+        raise ErroValidacao([
+            "Os arquivos de entrada mudaram desde a simulação. Valide e simule novamente antes de gravar."
+        ])
     validacao.levantar_se_erro()
     if not validacao.gravacao_suportada:
         raise ErroValidacao(validacao.avisos or [
             "A gravação exige um relatório de entrada .xlsx compatível com os quatro layouts reconhecidos."
         ])
 
+    diretorio_conversao = None
+    relatorio_gravacao = relatorio
+    if relatorio.suffix.lower() == ".xlsb":
+        try:
+            diretorio_conversao = diretorio_temporario()
+            relatorio_gravacao = converter_xlsb_para_xlsx(
+                relatorio, diretorio_conversao.name)
+            validacao_gravacao = validar(
+                str(relatorio_gravacao), str(origem), None, somente_leitura=False)
+            validacao_gravacao.levantar_se_erro()
+            resultado.validacao = validacao_gravacao
+            validacao = validacao_gravacao
+        except ConversaoFormatoError as exc:
+            if diretorio_conversao is not None:
+                diretorio_conversao.cleanup()
+            raise ErroValidacao([str(exc)]) from exc
+
     try:
-        with ZipFile(relatorio, "r") as origem_zip:
+        with ZipFile(relatorio_gravacao, "r") as origem_zip:
             abas, epoch = _mapear_abas(origem_zip)
             substituicoes = {}
             styles_atualizados, resolver_estilo_data = _preparar_estilos_data(origem_zip)
@@ -469,7 +620,16 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                 if correspondencia is None:
                     raise ValueError(f"Não foi possível localizar a aba XML '{info.aba}'.")
                 _, caminho_planilha = correspondencia
-                substituicoes.update(_atualizar_planilha(
+                # A árvore completa só é aceitável para modelos pequenos. Em
+                # planilhas convertidas de XLSB, uma aba pode ter centenas de MB
+                # descompactados; nesse caso, inserir em fluxo evita o pico de
+                # memória que deixava o Windows em 94% e a gravação aparentemente
+                # travada por mais de uma hora.
+                tamanho_xml = origem_zip.getinfo(caminho_planilha).file_size
+                atualizador = (_atualizar_planilha_em_fluxo
+                               if tamanho_xml >= 20 * 1024 * 1024
+                               else _atualizar_planilha)
+                substituicoes.update(atualizador(
                     origem_zip, caminho_planilha, info, registros, chave, epoch,
                     resolver_estilo_data, resultado,
                 ))
@@ -490,13 +650,23 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                     corrompido = teste_zip.testzip()
                     if corrompido:
                         raise BadZipFile(f"Entrada corrompida após gravação: {corrompido}")
-                    for conteudo in substituicoes.values():
-                        _xml_ler(conteudo)
+                    for nome_xml, conteudo in substituicoes.items():
+                        try:
+                            _xml_ler(conteudo)
+                        except ET.ParseError as exc:
+                            raise ValueError(
+                                f"XML inválido em '{nome_xml}' após a gravação: {exc}"
+                            ) from exc
                 # Verificação final de estrutura XLSX sem salvar novamente com openpyxl.
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     check = load_workbook(temporario, read_only=True, data_only=False)
                 check.close()
+                if not entradas_inalteradas(validacao, str(relatorio_gravacao), str(origem)):
+                    raise ErroValidacao([
+                        "Um arquivo de entrada foi alterado durante a gravação. A cópia não foi publicada; "
+                        "simule novamente."
+                    ])
                 if saida.exists() and not sobrescrever:
                     raise FileExistsError(f"O arquivo de saída já existe: {saida}")
                 os.replace(temporario, saida)
@@ -505,6 +675,9 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                     os.unlink(temporario)
     except (BadZipFile, KeyError, ET.ParseError) as exc:
         raise ValueError(f"Não foi possível preservar a estrutura do arquivo XLSX: {exc}") from exc
+    finally:
+        if diretorio_conversao is not None:
+            diretorio_conversao.cleanup()
 
     return resultado
 

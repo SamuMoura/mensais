@@ -12,9 +12,9 @@ from filtro import Selecao, catalogar, grupos_do_cliente
 from gravacao import gravar
 from processamento import ErroValidacao, formatar_resumo, simular
 from texto import normalizar
-from validacao import validar
+from validacao import entradas_inalteradas, validar
 
-TITULO = "Automação do Relatório de Qualidade"
+TITULO = "Automação do Relatório de Qualidade — v2026.10.19-streaming"
 
 
 def formatar_valor(coluna, valor):
@@ -51,6 +51,7 @@ class App(ttk.Frame):
         self._grupos_por_rotulo = {}     # texto exibido -> nome do grupo
         self._todos_rotulos_cliente = []
         self._ultimo_resultado = None
+        self._validacao_pronta = None
         self._selecao_simulada = None
         self._conectar_observadores()
 
@@ -69,8 +70,9 @@ class App(ttk.Frame):
         self.btn_gravar.pack(side="left")
 
         ttk.Label(self, foreground="#555555", wraplength=1000, justify="left", text=(
-            "A simulação não altera arquivos. XLSB pode ser lido/simulado; para gravar, salve o modelo "
-            "como XLSX no Excel. A saída da aplicação é XLSX; se necessário, converta-a manualmente para XLSB.")
+            "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice instalado, "
+            "convertidos apenas em uma cópia temporária durante a gravação. A saída é XLSX; se necessário, "
+            "converta-a manualmente para XLSB.")
         ).grid(row=5, column=0, columnspan=3, sticky="w")
 
         self.abas = ttk.Notebook(self)
@@ -138,9 +140,10 @@ class App(ttk.Frame):
 
     # ------------------------------------------------------- seleção de cliente
     def _conectar_observadores(self):
-        """Só os dados da simulação invalidam o resultado; a saída pode mudar."""
-        for variavel in (self.var_relatorio, self.var_origem,
-                         self.var_cliente, self.var_grupo):
+        """Entradas invalidam a validação; cliente/grupo invalidam só a simulação."""
+        for variavel in (self.var_relatorio, self.var_origem):
+            variavel.trace_add("write", self._arquivos_alterados)
+        for variavel in (self.var_cliente, self.var_grupo):
             variavel.trace_add("write", self._entrada_alterada)
         self.var_saida.trace_add("write", self._saida_alterada)
         self.var_origem.trace_add("write", self._origem_alterada)
@@ -331,8 +334,16 @@ class App(ttk.Frame):
                 self.var_saida.get().strip() or None)
 
     def _entrada_alterada(self, *_):
+        """Cliente/grupo mudou: mantém a validação dos arquivos, invalida a simulação."""
         self._resultado_pronto = False
+        self._ultimo_resultado = None
+        self._selecao_simulada = None
         self._atualizar_botao_gravar()
+
+    def _arquivos_alterados(self, *_):
+        """Caminho de entrada mudou: invalida validação e simulação."""
+        self._validacao_pronta = None
+        self._entrada_alterada()
 
     def _atualizar_botao_gravar(self):
         habilitar = (self._resultado_pronto and not self._ocupado
@@ -340,7 +351,7 @@ class App(ttk.Frame):
                      and self._ultimo_resultado.gravacao_suportada
                      and self._selecao_atual() is not None
                      and bool(self.var_relatorio.get().strip())
-                     and bool(self.var_origem.get().strip()) and bool(self.var_saida.get().strip()))
+                     and bool(self.var_origem.get().strip()))
         self.btn_gravar.configure(state="normal" if habilitar else "disabled")
 
     @staticmethod
@@ -354,6 +365,9 @@ class App(ttk.Frame):
     # ------------------------------------------------------------------ ações
     def _validar(self):
         self._resultado_pronto = False
+        self._ultimo_resultado = None
+        self._selecao_simulada = None
+        self._validacao_pronta = None
         self._atualizar_botao_gravar()
         self._limpar_tabelas()
         try:
@@ -365,6 +379,7 @@ class App(ttk.Frame):
             self._mostrar_texto(self._texto_erros(v.erros, v.avisos))
             messagebox.showerror(TITULO, "Foram encontrados problemas nos arquivos.\nVeja os detalhes na aba Resumo.")
             return
+        self._validacao_pronta = v
         linhas = ["Arquivos válidos. Nenhum arquivo foi alterado.", "", "Abas de origem reconhecidas:"]
         linhas += [f"  - {o.titulo} (cabeçalho na linha {o.linha_cabecalho})" for o in v.origens.values()]
         linhas += ["", "Destinos no relatório:"]
@@ -385,8 +400,20 @@ class App(ttk.Frame):
                         "quando solicitado) antes de simular.")
             return
         relatorio, origem, saida = self._parametros()
-        self._executar(lambda: simular(relatorio, origem, saida, selecao=selecao),
-                       self._simulacao_concluida, "Simulando importação…")
+        validacao_previa = self._validacao_pronta
+        self._executar(lambda: self._simular_com_cache(
+                           relatorio, origem, saida, selecao, validacao_previa),
+                       lambda res: self._simulacao_concluida(
+                           res, relatorio, origem, selecao), "Simulando importação…")
+
+    @staticmethod
+    def _simular_com_cache(relatorio, origem, saida, selecao, validacao_previa):
+        """Revalida em segundo plano se o fingerprint mudou; caso contrário, reutiliza-o."""
+        if validacao_previa is not None and not entradas_inalteradas(
+                validacao_previa, relatorio, origem):
+            validacao_previa = None
+        return simular(relatorio, origem, saida, selecao=selecao,
+                       validacao_previa=validacao_previa)
 
     def _exibir_resultado(self, res):
         self._limpar_tabelas()
@@ -397,10 +424,32 @@ class App(ttk.Frame):
         for o in res.pendencias:
             self.tree_pend.insert("", "end", values=(o.aba_origem, o.linha_origem, o.mensagem))
 
-    def _simulacao_concluida(self, res):
+    def _simulacao_concluida(self, res, relatorio_snapshot=None, origem_snapshot=None,
+                             selecao_snapshot=None):
+        caminhos_iguais = (
+            relatorio_snapshot is None
+            or (self.var_relatorio.get().strip() == relatorio_snapshot
+                and self.var_origem.get().strip() == origem_snapshot)
+        )
+        selecao_igual = selecao_snapshot is None or self._selecao_atual() == selecao_snapshot
+        if not caminhos_iguais or not selecao_igual:
+            self._validacao_pronta = res.validacao if caminhos_iguais else None
+            self._ultimo_resultado = None
+            self._selecao_simulada = None
+            self._resultado_pronto = False
+            self._limpar_tabelas()
+            self._mostrar_texto(
+                "A simulação terminou, mas foi descartada porque os arquivos de entrada ou "
+                "a seleção de cliente mudaram durante o processamento. Execute a simulação novamente."
+            )
+            self._atualizar_botao_gravar()
+            messagebox.showwarning(TITULO, "As entradas ou a seleção mudaram durante a simulação. "
+                                           "O resultado foi descartado; simule novamente.")
+            return
         self._exibir_resultado(res)
         self._mostrar_texto(formatar_resumo(res))
         self._ultimo_resultado = res
+        self._validacao_pronta = res.validacao
         self._selecao_simulada = res.selecao
         self._resultado_pronto = True
         self._atualizar_botao_gravar()
@@ -420,8 +469,8 @@ class App(ttk.Frame):
         if not res.gravacao_suportada:
             messagebox.showinfo(
                 TITULO,
-                "Para gravar, o modelo de entrada precisa estar em .xlsx. Se o relatório estiver "
-                "em .xlsb, abra-o no Excel e use 'Salvar como' > 'Pasta de Trabalho do Excel (.xlsx)'. "
+                "Não foi possível preparar o modelo para gravação. "
+                "Salve uma cópia .xlsx do relatório ou instale o LibreOffice. "
                 "A aplicação produzirá uma nova cópia .xlsx.",
             )
             return
@@ -450,7 +499,8 @@ class App(ttk.Frame):
         ):
             return
         self._executar(
-            lambda: gravar(relatorio, origem, saida, sobrescrever=existe, selecao=selecao),
+            lambda: gravar(relatorio, origem, saida, sobrescrever=existe, selecao=selecao,
+                           resultado_previo=res),
             lambda resultado: self._gravacao_concluida(resultado, caminho), "Gravando nova cópia…")
 
     def _gravacao_concluida(self, res, caminho):

@@ -32,7 +32,7 @@ ESPECIALIDADES_CONHECIDAS = frozenset({
     "triagem", "psicologia", "clinico geral", "cardiologia", "dermatologia",
     "endocrinologia", "gastroenterologia", "geriatria", "ginecologia",
     "ginecologia e obstetricia", "neurologia", "neuropediatria",
-    "ortopedia e traumatologia", "pediatria", "psiquiatria", "urologia", "nutrição",
+    "ortopedia e traumatologia", "pediatria", "psiquiatria", "urologia",
 })
 # Grafia parecida com 'Triagem', porém diferente, é tratada como pendência.
 LIMITE_SIMILARIDADE_TRIAGEM = 0.8

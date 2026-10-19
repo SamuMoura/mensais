@@ -2,14 +2,17 @@
 
 Nada aqui altera arquivos: os arquivos são apenas abertos para leitura.
 """
-import warnings
+import hashlib
+import posixpath
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from openpyxl import load_workbook
-from openpyxl.utils.cell import range_boundaries
+from openpyxl.utils.cell import column_index_from_string, range_boundaries
 
 import mapeamento as m
+from conversao import conversao_xlsb_disponivel
 from planilhas import abrir_excel, ler_aba, linhas_dataframe, valor_python
 from texto import normalizar, vazio
 
@@ -46,6 +49,7 @@ class Validacao:
     destinos: dict = field(default_factory=dict)   # 'ATENDIMENTOS'/'ONLINE' -> DestinoInfo
     origens: dict = field(default_factory=dict)    # chave normalizada -> OrigemInfo
     gravacao_suportada: bool = True                 # formato/layout aceito pelo gravador atual
+    assinaturas_entrada: tuple = ()                 # caminhos/metadados/SHA-256 dos dois arquivos
 
     @property
     def ok(self) -> bool:
@@ -73,99 +77,47 @@ def _checar_arquivo(caminho, rotulo, extensoes, dica_xlsb=False):
     return None
 
 
-def _abrir(caminho, rotulo, **kwargs):
+def _assinatura_arquivo(caminho):
+    """Assina um arquivo em blocos, sem carregá-lo inteiro na memória."""
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return load_workbook(caminho, **kwargs), None
-    except PermissionError:
-        return None, f"{rotulo}: sem permissão de leitura. Verifique se o arquivo está bloqueado."
-    except Exception as exc:  # arquivo corrompido, senha, etc.
-        return None, f"{rotulo}: não foi possível abrir o arquivo ({type(exc).__name__}: {exc})."
+        arquivo = Path(caminho).expanduser().resolve(strict=True)
+        if not arquivo.is_file():
+            return None
+        antes = arquivo.stat()
+        digest = hashlib.sha256()
+        with arquivo.open("rb") as fluxo:
+            for bloco in iter(lambda: fluxo.read(1024 * 1024), b""):
+                digest.update(bloco)
+        depois = arquivo.stat()
+        identidade_antes = (antes.st_dev, antes.st_ino, antes.st_size, antes.st_mtime_ns)
+        identidade_depois = (depois.st_dev, depois.st_ino, depois.st_size, depois.st_mtime_ns)
+        if identidade_antes != identidade_depois:
+            return None
+        return (str(arquivo), *identidade_depois, digest.hexdigest())
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def assinaturas_arquivos(caminho_relatorio, caminho_origem):
+    """Retorna fingerprints completos, com uso de memória constante."""
+    return (_assinatura_arquivo(caminho_relatorio), _assinatura_arquivo(caminho_origem))
+
+
+def entradas_inalteradas(validacao, caminho_relatorio, caminho_origem):
+    """Confirma que o snapshot validado ainda corresponde aos bytes de entrada."""
+    if validacao is None or len(validacao.assinaturas_entrada) != 2:
+        return False
+    atuais = assinaturas_arquivos(caminho_relatorio, caminho_origem)
+    return all(atuais) and atuais == validacao.assinaturas_entrada
 
 
 # ----------------------------------------------------------------- relatório
-def _localizar_cabecalho(ws, colunas_esperadas):
-    """Acha o cabeçalho pelos NOMES das colunas (não por posição fixa).
-
-    Devolve (tabela, linha, {coluna_destino: nº_coluna}, faltantes).
-    Se não achar, 'linha' é None e 'faltantes' lista o que falta na melhor linha candidata.
-    """
-    esperadas = {
-        c: tuple(normalizar(a) for a in m.ALIAS_DESTINO.get(c, (c,)))
-        for c in colunas_esperadas
-    }
-    candidatos = []  # (tabela, linha, {normalizado: coluna})
-
-    for tabela in ws.tables.values():
-        min_col, min_lin, max_col, _ = range_boundaries(tabela.ref)
-        cab = {normalizar(ws.cell(min_lin, c).value): c for c in range(min_col, max_col + 1)}
-        candidatos.append((tabela.name, min_lin, cab))
-
-    for lin in range(1, min(ws.max_row, LINHAS_BUSCA_CABECALHO) + 1):
-        cab = {normalizar(c.value): c.column for c in ws[lin] if not vazio(c.value)}
-        if cab:
-            candidatos.append(("", lin, cab))
-
-    melhor = None
-    for tabela, lin, cab in candidatos:
-        achadas = [c for c, aliases in esperadas.items() if any(n in cab for n in aliases)]
-        if len(achadas) == len(esperadas):
-            return tabela, lin, {
-                c: next(cab[n] for n in aliases if n in cab)
-                for c, aliases in esperadas.items()
-            }, []
-        if melhor is None or len(achadas) > melhor[0]:
-            melhor = (len(achadas), [c for c in esperadas if c not in achadas])
-    return "", None, {}, (melhor[1] if melhor else list(esperadas))
-
-
-def _primeira_linha_livre(ws, linha_cab, colunas):
-    ultima = linha_cab
-    cols = list(colunas.values())
-    for lin in range(linha_cab + 1, ws.max_row + 1):
-        if any(not vazio(ws.cell(lin, c).value) for c in cols):
-            ultima = lin
-    return ultima + 1
-
-
-def _programas_existentes(ws, linha_cab, colunas):
-    """Valores de 'Programa' já gravados no destino (usado para detectar relatório trocado)."""
-    coluna = colunas.get("Programa")
-    if not coluna:
-        return frozenset()
-    valores = (normalizar(ws.cell(lin, coluna).value) for lin in range(linha_cab + 1, ws.max_row + 1))
-    return frozenset(v for v in valores if v)
-
-
 def validar_relatorio(caminho, v: Validacao):
     erro = _checar_arquivo(caminho, "Relatório de Qualidade", (".xlsx", ".xlsm"), dica_xlsb=True)
     if erro:
         v.erros.append(erro)
         return
-    wb, erro = _abrir(caminho, "Relatório de Qualidade")
-    if erro:
-        v.erros.append(erro)
-        return
-
-    for chave, (nome_aba, colunas) in m.DESTINOS.items():
-        ws = next((w for w in wb.worksheets if normalizar(w.title) == normalizar(nome_aba)), None)
-        if ws is None:
-            v.erros.append(f"Relatório: aba '{nome_aba}' não encontrada.")
-            continue
-        tabela, linha, mapa, faltantes = _localizar_cabecalho(ws, colunas)
-        if linha is None:
-            v.erros.append(f"Relatório, aba '{nome_aba}': colunas obrigatórias não encontradas: "
-                           f"{', '.join(faltantes)}.")
-            continue
-        v.destinos[chave] = DestinoInfo(
-            aba=ws.title, tabela=tabela, linha_cabecalho=linha, colunas=mapa,
-            primeira_linha_livre=_primeira_linha_livre(ws, linha, mapa),
-            programas=_programas_existentes(ws, linha, mapa))
-        if not tabela:
-            v.avisos.append(f"Relatório, aba '{nome_aba}': cabeçalho encontrado na linha {linha}, "
-                            "mas sem tabela do Excel associada.")
-    wb.close()
+    _validar_relatorio_xlsx(caminho, v, somente_leitura=False)
 
 
 def _cabecalho_relatorio_leitura(dataframe, chave):
@@ -211,16 +163,26 @@ def _layout_gravavel(dataframe, linha_cabecalho, colunas_esperadas):
     return True
 
 
-def _primeira_linha_livre_dataframe(dataframe, linha_cabecalho):
+def _primeira_linha_livre_dataframe(dataframe, linha_cabecalho, colunas=None):
+    """Acha a última linha com conteúdo no DataFrame, sem visitar a área formatada vazia.
+
+    ``linha_cabecalho`` e os índices em ``colunas`` são 1-based, como no Excel.
+    Se ``colunas`` for omitido, considera todas as colunas lidas (comportamento dos
+    modelos XLSB/XLSM). Para XLSX, Calamine omite a cauda que contém apenas estilos.
+    """
+    indices = (sorted({n - 1 for n in colunas.values()}) if colunas
+               else list(range(dataframe.shape[1])))
     ultima = linha_cabecalho
     for indice in range(linha_cabecalho, len(dataframe)):
-        if any(not vazio(valor_python(v)) for v in dataframe.iloc[indice].tolist()):
+        linha = dataframe.iloc[indice]
+        if any(not vazio(valor_python(linha.iloc[col])) for col in indices if col < len(linha)):
             ultima = indice + 1  # índice zero-based -> linha Excel
     return ultima + 1
 
 
 def _programas_dataframe(dataframe, linha_cabecalho, colunas):
-    coluna = colunas.get("Programa")
+    coluna = next((indice for nome, indice in colunas.items()
+                   if normalizar(nome) in {"programa", "plano"}), None)
     if not coluna:
         return frozenset()
     valores = (normalizar(valor_python(dataframe.iat[indice, coluna - 1]))
@@ -228,43 +190,136 @@ def _programas_dataframe(dataframe, linha_cabecalho, colunas):
     return frozenset(valor for valor in valores if valor)
 
 
-def _programas_planilha(ws, linha_cabecalho, colunas):
-    coluna = next((n for nome, n in colunas.items()
-                   if normalizar(nome) in {"programa", "plano"}), None)
-    if not coluna:
-        return frozenset()
-    return frozenset(
-        chave for linha in range(linha_cabecalho + 1, ws.max_row + 1)
-        if (chave := normalizar(ws.cell(linha, coluna).value))
-    )
+_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS_REL_DOC = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_NS_REL_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
-def _localizar_cabecalho_xlsx(ws, chave):
-    """Localiza o cabeçalho pelo esquema mínimo e retorna todas as colunas reais."""
-    esperadas = m.ESQUEMA_LEITURA_DESTINO[chave]
+def _q(ns, nome):
+    return f"{{{ns}}}{nome}"
+
+
+def _caminho_relacionado(base, target):
+    if target.startswith("/"):
+        return target.lstrip("/")
+    return posixpath.normpath(posixpath.join(posixpath.dirname(base), target))
+
+
+def _tabelas_por_aba_xlsx(caminho):
+    """Lê apenas workbook.xml e os pequenos XMLs de tabela; não abre células do livro."""
+    por_aba = {}
+    with ZipFile(caminho, "r") as pacote:
+        workbook = ET.fromstring(pacote.read("xl/workbook.xml"))
+        rels = ET.fromstring(pacote.read("xl/_rels/workbook.xml.rels"))
+        relacoes = {rel.get("Id"): rel.get("Target")
+                    for rel in rels.findall(_q(_NS_REL_PKG, "Relationship"))}
+        sheets = workbook.find(_q(_NS_MAIN, "sheets"))
+        for sheet in sheets.findall(_q(_NS_MAIN, "sheet")):
+            nome = sheet.get("name", "")
+            rid = sheet.get(_q(_NS_REL_DOC, "id"))
+            target = relacoes.get(rid)
+            if not target:
+                por_aba[nome] = {"caminho": "", "tabelas": []}
+                continue
+            caminho_planilha = _caminho_relacionado("xl/workbook.xml", target)
+            rel_path = posixpath.join(
+                posixpath.dirname(caminho_planilha), "_rels",
+                posixpath.basename(caminho_planilha) + ".rels",
+            )
+            tabelas = []
+            if rel_path in pacote.namelist():
+                rels_aba = ET.fromstring(pacote.read(rel_path))
+                for rel in rels_aba.findall(_q(_NS_REL_PKG, "Relationship")):
+                    if not (rel.get("Type") or "").endswith("/table"):
+                        continue
+                    caminho_tabela = _caminho_relacionado(caminho_planilha, rel.get("Target", ""))
+                    if caminho_tabela not in pacote.namelist():
+                        continue
+                    root = ET.fromstring(pacote.read(caminho_tabela))
+                    ref = root.get("ref")
+                    nome_tabela = root.get("displayName") or root.get("name") or ""
+                    if ref:
+                        tabelas.append((nome_tabela, ref))
+            por_aba[nome] = {"caminho": caminho_planilha, "tabelas": tabelas}
+    return por_aba
+
+
+def _ultima_formula_ate_linha(caminho, caminho_aba, colunas, linha_limite, linha_inicio):
+    """Procura fórmulas por streaming XML, limitando-se às colunas/dados reais.
+
+    O corte em ``linha_limite`` (última linha de valor ou fim da tabela) evita percorrer
+    a cauda de centenas de milhares de linhas vazias que contém somente formatação.
+    """
+    if not caminho_aba or not colunas or linha_limite < linha_inicio:
+        return 0
+    indices = {n for n in colunas.values()}
+    ultima = 0
+    with ZipFile(caminho, "r") as pacote, pacote.open(caminho_aba) as fluxo:
+        pilha = []
+        for evento, elemento in ET.iterparse(fluxo, events=("start", "end")):
+            if evento == "start":
+                pilha.append(elemento)
+                continue
+            if elemento.tag == _q(_NS_MAIN, "row"):
+                numero = elemento.get("r", "")
+                if numero.isdigit():
+                    numero = int(numero)
+                    if numero > linha_limite:
+                        break
+                    if numero >= linha_inicio:
+                        for celula in elemento.findall(_q(_NS_MAIN, "c")):
+                            if celula.find(_q(_NS_MAIN, "f")) is None:
+                                continue
+                            letras = "".join(ch for ch in celula.get("r", "") if ch.isalpha())
+                            if letras and column_index_from_string(letras) in indices:
+                                ultima = max(ultima, numero)
+                if len(pilha) > 1:
+                    pilha[-2].remove(elemento)
+                elemento.clear()
+            pilha.pop()
+    return ultima
+
+
+def _localizar_cabecalho_dataframe(dataframe, chave, tabelas, *, somente_leitura):
+    """Localiza o cabeçalho e suas colunas usando linhas efetivas de Calamine."""
+    if somente_leitura:
+        esperadas = m.ESQUEMA_LEITURA_DESTINO[chave]
+    else:
+        esperadas = {
+            coluna: m.ALIAS_DESTINO.get(coluna, (coluna,))
+            for coluna in m.DESTINOS[chave][1]
+        }
+
     tabelas_por_linha = {}
-    for tabela in ws.tables.values():
-        min_col, min_row, max_col, _ = range_boundaries(tabela.ref)
-        tabelas_por_linha.setdefault(min_row, (tabela.name, min_col, max_col))
-
+    for nome, ref in tabelas:
+        min_col, min_row, max_col, _ = range_boundaries(ref)
+        tabelas_por_linha.setdefault(min_row, (nome, min_col, max_col))
     linhas = list(tabelas_por_linha)
-    linhas.extend(n for n in range(1, min(ws.max_row, LINHAS_BUSCA_CABECALHO) + 1)
+    linhas.extend(n for n in range(1, min(len(dataframe), LINHAS_BUSCA_CABECALHO) + 1)
                   if n not in tabelas_por_linha)
+
     melhor = (-1, None, {}, list(esperadas), "")
     for linha in linhas:
+        if linha < 1 or linha > len(dataframe):
+            continue
         tabela, min_col, max_col = tabelas_por_linha.get(
-            linha, ("", 1, max(1, ws.max_column)))
+            linha, ("", 1, max(1, dataframe.shape[1])))
+        valores = dataframe.iloc[linha - 1].tolist()
         cabecalhos = {}
         duplicados = set()
         for coluna in range(min_col, max_col + 1):
-            valor = ws.cell(linha, coluna).value
+            indice = coluna - 1
+            valor = valor_python(valores[indice]) if indice < len(valores) else None
             nome = normalizar(valor)
             if not nome:
                 continue
             if nome in cabecalhos:
                 duplicados.add(nome)
+                if not somente_leitura:
+                    cabecalhos[nome] = (str(valor).strip(), coluna)
             else:
                 cabecalhos[nome] = (str(valor).strip(), coluna)
+
         encontrados = {}
         for campo, aliases in esperadas.items():
             for alias in aliases:
@@ -273,33 +328,58 @@ def _localizar_cabecalho_xlsx(ws, chave):
                     encontrados[campo] = cabecalhos[nome][1]
                     break
         faltantes = [campo for campo in esperadas if campo not in encontrados]
-        pontos = len(encontrados)
         if not faltantes:
-            if duplicados:
+            if somente_leitura and duplicados:
                 return "", None, {}, [], f"cabeçalhos duplicados: {', '.join(sorted(duplicados))}"
-            colunas = {nome: coluna for nome, coluna in cabecalhos.values()}
+            if somente_leitura:
+                colunas = {nome: coluna for nome, coluna in cabecalhos.values()}
+            else:
+                colunas = encontrados
             return tabela, linha, colunas, [], ""
+        pontos = len(encontrados)
         if pontos > melhor[0]:
             melhor = (pontos, linha, encontrados, faltantes, tabela)
     return "", None, {}, melhor[3], ""
 
 
-def _validar_relatorio_xlsx(caminho, v):
-    """Valida e coleta metadados de gravação sem salvar o arquivo original."""
-    wb, erro = _abrir(caminho, "Relatório de Qualidade", data_only=False)
-    if erro:
-        v.erros.append(erro)
-        return
-    layout_gravavel = True
+def _validar_relatorio_xlsx(caminho, v, *, somente_leitura=True):
+    """Valida XLSX/XLSM sem materializar células de formatação residual.
+
+    Calamine fornece as células efetivas; os nomes/referências de tabelas vêm dos
+    pequenos XMLs de metadados do pacote. O arquivo nunca é salvo nem limpo.
+    """
+    extensao = Path(caminho).suffix.lower()
     try:
-        titulos = list(wb.sheetnames)
+        tabelas_aba = _tabelas_por_aba_xlsx(caminho)
+        workbook = abrir_excel(caminho)
+    except PermissionError:
+        v.erros.append("Relatório de Qualidade: sem permissão de leitura. Verifique se o arquivo está bloqueado.")
+        v.gravacao_suportada = False
+        return
+    except Exception as exc:
+        v.erros.append(f"Relatório de Qualidade: não foi possível abrir o arquivo "
+                       f"({type(exc).__name__}: {exc}).")
+        v.gravacao_suportada = False
+        return
+
+    layout_gravavel = extensao == ".xlsx"
+    try:
+        titulos = list(workbook.sheet_names)
         for chave, (nome_aba, _) in m.DESTINOS.items():
-            nomes_aceitos = {normalizar(nome) for nome in m.ALIAS_ABA_DESTINO[chave]}
-            correspondencias = [titulo for titulo in titulos if normalizar(titulo) in nomes_aceitos]
+            if somente_leitura:
+                nomes_aceitos = {normalizar(nome) for nome in m.ALIAS_ABA_DESTINO[chave]}
+                correspondencias = [titulo for titulo in titulos
+                                    if normalizar(titulo) in nomes_aceitos]
+            else:
+                correspondencias = [titulo for titulo in titulos
+                                    if normalizar(titulo) == normalizar(nome_aba)]
             if not correspondencias:
-                aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])
-                v.erros.append(f"Relatório: nenhuma aba correspondente a '{nome_aba}' foi encontrada "
-                               f"(aceitos: {aliases}).")
+                if somente_leitura:
+                    aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])
+                    v.erros.append(f"Relatório: nenhuma aba correspondente a '{nome_aba}' foi encontrada "
+                                   f"(aceitos: {aliases}).")
+                else:
+                    v.erros.append(f"Relatório: aba '{nome_aba}' não encontrada.")
                 layout_gravavel = False
                 continue
             if len(correspondencias) > 1:
@@ -309,35 +389,57 @@ def _validar_relatorio_xlsx(caminho, v):
                 continue
 
             titulo = correspondencias[0]
-            ws = wb[titulo]
-            tabela, linha, colunas, faltantes, ambiguidade = _localizar_cabecalho_xlsx(ws, chave)
+            dataframe = ler_aba(workbook, titulo)
+            metadados_aba = tabelas_aba.get(titulo, {})
+            tabelas = metadados_aba.get("tabelas", ())
+            tabela, linha, colunas, faltantes, ambiguidade = _localizar_cabecalho_dataframe(
+                dataframe, chave, tabelas, somente_leitura=somente_leitura)
             if linha is None:
-                detalhe = (f" ({ambiguidade})" if ambiguidade else
-                           f"; campos mínimos ausentes: {', '.join(faltantes)}")
-                v.erros.append(f"Relatório, aba '{titulo}': cabeçalho não reconhecido{detalhe}.")
                 layout_gravavel = False
+                if somente_leitura:
+                    detalhe = (f" ({ambiguidade})" if ambiguidade else
+                               f"; campos mínimos ausentes: {', '.join(faltantes)}")
+                    v.erros.append(f"Relatório, aba '{titulo}': cabeçalho não reconhecido{detalhe}.")
+                else:
+                    v.erros.append(f"Relatório, aba '{nome_aba}': colunas obrigatórias não encontradas: "
+                                   f"{', '.join(faltantes)}.")
                 continue
 
+            primeira_livre = _primeira_linha_livre_dataframe(dataframe, linha, colunas)
+            fim_tabela = max((range_boundaries(ref)[3] for nome, ref in tabelas
+                              if nome == tabela), default=0)
+            limite_formula = max(primeira_livre - 1, fim_tabela)
+            ultima_formula = _ultima_formula_ate_linha(
+                caminho, metadados_aba.get("caminho", ""), colunas,
+                limite_formula, linha + 1)
+            primeira_livre = max(primeira_livre, ultima_formula + 1)
             v.destinos[chave] = DestinoInfo(
-                aba=titulo, tabela=tabela, linha_cabecalho=linha, colunas=colunas,
-                primeira_linha_livre=_primeira_linha_livre(ws, linha, colunas),
-                programas=_programas_planilha(ws, linha, colunas),
+                aba=titulo,
+                tabela=tabela,
+                linha_cabecalho=linha,
+                colunas=colunas,
+                primeira_linha_livre=primeira_livre,
+                programas=_programas_dataframe(dataframe, linha, colunas),
             )
-            desconhecidas = [nome for nome in colunas if m.campo_gravacao(chave, nome) is None]
-            if desconhecidas:
-                v.avisos.append(
-                    f"Relatório, aba '{titulo}': coluna(s) sem regra de mapeamento serão deixadas "
-                    f"em branco: {', '.join(desconhecidas)}.")
+            if somente_leitura:
+                desconhecidas = [nome for nome in colunas if m.campo_gravacao(chave, nome) is None]
+                if desconhecidas:
+                    v.avisos.append(
+                        f"Relatório, aba '{titulo}': coluna(s) sem regra de mapeamento serão deixadas "
+                        f"em branco: {', '.join(desconhecidas)}.")
             if not tabela:
                 v.avisos.append(f"Relatório, aba '{titulo}': cabeçalho encontrado na linha {linha}, "
                                 "mas sem tabela do Excel associada.")
     except Exception as exc:
-        v.erros.append(f"Relatório de Qualidade: falha ao ler a estrutura XLSX "
-                       f"({type(exc).__name__}: {exc}).")
+        v.erros.append(f"Relatório de Qualidade: falha ao ler as abas ({type(exc).__name__}: {exc}).")
         layout_gravavel = False
     finally:
-        wb.close()
+        workbook.close()
+
     v.gravacao_suportada = layout_gravavel and not v.erros
+    if extensao != ".xlsx":
+        v.gravacao_suportada = False
+        v.avisos.append("Este formato pode ser lido e simulado, mas a gravação requer um relatório .xlsx.")
 
 
 def validar_relatorio_leitura(caminho, v: Validacao):
@@ -348,13 +450,13 @@ def validar_relatorio_leitura(caminho, v: Validacao):
         v.gravacao_suportada = False
         return
 
-    # A gravação XML preservadora é restrita ao formato XLSX. Para esse formato,
-    # coletamos também tabelas e todas as colunas reais com openpyxl, sem salvar.
-    if Path(caminho).suffix.lower() == ".xlsx":
-        _validar_relatorio_xlsx(caminho, v)
+    # XLSX/XLSM são lidos com Calamine e metadados OOXML; XLSB permanece no
+    # caminho Calamine abaixo, somente para leitura/simulação.
+    if Path(caminho).suffix.lower() in (".xlsx", ".xlsm"):
+        _validar_relatorio_xlsx(caminho, v, somente_leitura=True)
         return
 
-    v.gravacao_suportada = False
+    v.gravacao_suportada = conversao_xlsb_disponivel()
     try:
         workbook = abrir_excel(caminho)
     except PermissionError:
@@ -412,11 +514,15 @@ def validar_relatorio_leitura(caminho, v: Validacao):
 
     if not v.gravacao_suportada:
         if Path(caminho).suffix.lower() == ".xlsb":
-            v.avisos.append("O relatório .xlsb pode ser lido e simulado, mas deve ser salvo como "
-                            ".xlsx no Excel antes da gravação.")
+            v.avisos.append("O relatório .xlsb pode ser lido e simulado, mas a gravação requer "
+                            "LibreOffice para criar uma cópia temporária .xlsx ou uma conversão "
+                            "manual do modelo.")
         else:
             v.avisos.append("Este formato pode ser lido e simulado, mas a gravação requer um "
                             "relatório .xlsx.")
+    elif Path(caminho).suffix.lower() == ".xlsb":
+        v.avisos.append("O relatório .xlsb será convertido apenas em uma cópia temporária .xlsx "
+                        "durante a gravação; o arquivo de entrada permanecerá intacto.")
 
 
 # -------------------------------------------------------------------- origem
@@ -494,6 +600,7 @@ def _rotulo_campo(campo):
 
 # ------------------------------------------------------------------ conjunto
 def validar(caminho_relatorio, caminho_origem, caminho_saida=None, *, somente_leitura=False) -> Validacao:
+    assinaturas_antes = assinaturas_arquivos(caminho_relatorio, caminho_origem)
     v = Validacao()
     if somente_leitura:
         validar_relatorio_leitura(caminho_relatorio, v)
@@ -510,4 +617,10 @@ def validar(caminho_relatorio, caminho_origem, caminho_saida=None, *, somente_le
                                "(o original deve permanecer intacto).")
         if saida.exists():
             v.avisos.append("Arquivo de saída já existe e será sobrescrito somente se você confirmar.")
+    assinaturas_depois = assinaturas_arquivos(caminho_relatorio, caminho_origem)
+    if all(assinaturas_antes) and all(assinaturas_depois):
+        if assinaturas_antes != assinaturas_depois:
+            v.erros.append("Um arquivo de entrada foi alterado durante a validação. Tente novamente.")
+        else:
+            v.assinaturas_entrada = assinaturas_depois
     return v
