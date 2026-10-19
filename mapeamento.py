@@ -45,9 +45,9 @@ DESTINOS = {
 # -------------------------------------------------- aliases de destino e origem
 # Aliases dos títulos de destino encontrados nos quatro modelos fornecidos.
 ALIAS_ABA_DESTINO = {
-    "ATENDIMENTOS": (ABA_ATENDIMENTOS, "Detalhado"),
-    "ONLINE": (ABA_ONLINE, "Consultas online", "Teleconsultas"),
-    "AGENDAMENTO": (ABA_AGENDAMENTO, "Agendamentos e Orçamentos"),
+    "ATENDIMENTOS": (ABA_ATENDIMENTOS, "Detalhado", "Detalhado Geral"),
+    "ONLINE": (ABA_ONLINE, "Consultas online", "Teleconsultas", "Teleconsulta"),
+    "AGENDAMENTO": (ABA_AGENDAMENTO, "Agendamentos e Orçamentos", "Agendamento"),
     "CONTATOS_ATIVOS": (
         ABA_CONTATOS_ATIVOS,
         "Base Contato Ativos",
@@ -67,11 +67,11 @@ ESQUEMA_LEITURA_DESTINO = {
         "CPF": ("CPF",),
     },
     "ONLINE": {
-        "Data da consulta": ("Data da consulta", "Data"),
+        "Data da consulta": ("Data da consulta", "Data", "Data Agendada"),
         "Especialidade": ("Especialidade", "Especialidades"),
         "Nome": ("Nome",),
         "CPF": ("CPF",),
-        "Programa": ("Programa", "Plano"),
+        "Programa": ("Programa", "Plano", "Contrato"),
     },
     "AGENDAMENTO": {
         "Data": ("Data", "Data Criação"),
@@ -92,10 +92,10 @@ ESQUEMA_LEITURA_DESTINO = {
 
 # Aliases de abas de origem (nome normalizado -> nome de exibição).
 ABAS_ORIGEM = {
-    "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS", 
+    "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS",
     "agendamentos": "AGENDAMENTOS", "agendamento": "AGENDAMENTOS",
-    "telessaude": "TELESSAÚDE", "telesaude": "TELESSAÚDE", 
-    "contato ativo e cobranca": "CONTATO ATIVO E COBRANÇA", 
+    "telessaude": "TELESSAÚDE", "telesaude": "TELESSAÚDE",
+    "contato ativo e cobranca": "CONTATO ATIVO E COBRANÇA",
 }
 ABAS_ORIGEM_ESPERADAS = {
     "acionamentos": "ACIONAMENTOS",
@@ -108,9 +108,6 @@ ABAS_ORIGEM_ESPERADAS = {
 # Na planilha real, a coluna chamada “Benemed” aparece como “Tipo Usuário”.
 ALIAS_DESTINO = {
     "Benemed": ("Benemed", "Tipo Usuário"),
-    "Detalhado" : "ACIONAMENTOS",
-    "Teleconsulta" : "TELESSAÚDE",
-    "Contato Ativo" : "CONTATO ATIVO E COBRANÇA",
 }
 
 # Campo lógico -> cabeçalhos aceitos na origem (normalizados), por prioridade.
@@ -241,9 +238,10 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Sub-Motivo Dúvidas e Informações": "submotivo_duvidas",
     },
     "ONLINE": {
-        "Data da consulta": "data", "Data": "data",
-        "Canal": "canal", "Canal de Contato": "canal", "Contrato": "contrato",
-        "Programa": "programa", "Plano": "programa", "Nome": "nome", "CPF": "cpf",
+        "Data da consulta": "data", "Data": "data", "Data Agendada": "data",
+        "Canal": "canal", "Canal de Contato": "canal",
+        "Programa": "programa", "Plano": "programa", "Contrato": "programa",
+        "Nome": "nome", "CPF": "cpf",
         "Benemed": "tipo_usuario", "Tipo Usuário": "tipo_usuario",
         "Especialidade": "especialidade", "Especialidades": "especialidade",
         "Observação": "status", "Observações": "status",

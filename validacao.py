@@ -374,6 +374,12 @@ def _validar_relatorio_xlsx(caminho, v, *, somente_leitura=True):
                 correspondencias = [titulo for titulo in titulos
                                     if normalizar(titulo) == normalizar(nome_aba)]
             if not correspondencias:
+                if chave == "CONTATOS_ATIVOS" and somente_leitura:
+                    v.avisos.append(
+                        "Relatório: a aba 'Contatos Ativos' não foi encontrada; "
+                        "este fluxo será ignorado para este modelo."
+                    )
+                    continue
                 if somente_leitura:
                     aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])
                     v.erros.append(f"Relatório: nenhuma aba correspondente a '{nome_aba}' foi encontrada "
@@ -476,6 +482,12 @@ def validar_relatorio_leitura(caminho, v: Validacao):
             nomes_aceitos = {normalizar(nome) for nome in m.ALIAS_ABA_DESTINO[chave]}
             correspondencias = [titulo for titulo in titulos if normalizar(titulo) in nomes_aceitos]
             if not correspondencias:
+                if chave == "CONTATOS_ATIVOS":
+                    v.avisos.append(
+                        "Relatório: a aba 'Contatos Ativos' não foi encontrada; "
+                        "este fluxo será ignorado para este modelo."
+                    )
+                    continue
                 aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])
                 v.erros.append(f"Relatório: nenhuma aba correspondente a '{nome_aba}' foi encontrada "
                                f"(aceitos: {aliases}).")
