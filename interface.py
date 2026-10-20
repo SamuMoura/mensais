@@ -15,6 +15,43 @@ from texto import normalizar
 from validacao import entradas_inalteradas, validar
 
 TITULO = "Automação do Relatório de Qualidade — v2026.10.19-streaming"
+VERSAO = TITULO.rsplit("— ", 1)[-1]
+
+# ------------------------------------------------------------------ aparência
+FONTE = "Segoe UI"
+FONTE_SIMBOLOS = "Segoe UI Symbol"
+
+LATERAL = "#7A0E1C"
+LATERAL_ATIVO = "#B01B2E"
+VINHO = "#7B1022"
+VINHO_ESCURO = "#5A0A17"
+FUNDO = "#F6F5F6"
+BRANCO = "#FFFFFF"
+BORDA = "#E4E0E2"
+TEXTO = "#1E1A1C"
+CINZA = "#6B6468"
+ROSA = "#F6D5DA"
+BEGE = "#F1EDE8"
+BEGE_BORDA = "#DDD6CF"
+VERDE, VERDE_CLARO = "#2E9D57", "#DDF3E5"
+AMARELO, AMARELO_CLARO = "#E69B00", "#FFF1D1"
+VERMELHO, VERMELHO_CLARO = "#D32F2F", "#FBDADA"
+AZUL, AZUL_CLARO = "#2F6FB0", "#EAF1FA"
+
+PLACEHOLDER_GRUPO_VAZIO = "Selecione um cliente primeiro"
+PLACEHOLDER_GRUPO = "Selecione o grupo de contratos"
+LEGENDA_ERROS = "Registros que não serão processados."
+LEGENDA_ERROS_VALIDACAO = "Problemas que impedem o processamento."
+TEXTO_INFO_INICIAL = ("Selecione a planilha de origem e carregue a lista de clientes "
+                      "para habilitar a seleção de contratos.")
+TEXTO_AJUDA = (
+    "1. Escolha o Relatório de Qualidade (destino) e o arquivo ACIONAMENTOS (origem).\n"
+    "2. Carregue os clientes, escolha o cliente (e o grupo de contratos, quando solicitado).\n"
+    "3. Valide os arquivos, simule a importação e grave a nova cópia.\n\n"
+    "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
+    "instalado, convertidos apenas em uma cópia temporária durante a gravação. A saída é "
+    "XLSX; se necessário, converta-a manualmente para XLSB."
+)
 
 
 def formatar_valor(coluna, valor):
@@ -29,15 +66,185 @@ def formatar_valor(coluna, valor):
     return str(valor)
 
 
+def _milhar(n):
+    return f"{n:,}".replace(",", ".")
+
+
+def _abreviar(texto, limite=26):
+    return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+
+# ------------------------------------------------------------ desenho de ícones
+def _retangulo_arredondado(c, x1, y1, x2, y2, r, **kw):
+    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
+           x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+    return c.create_polygon(pts, smooth=True, **kw)
+
+
+def _desenhar_documento(c, x, y, cor, fundo, w=26, h=32):
+    dobra = w * 0.35
+    c.create_polygon(x, y, x + w - dobra, y, x + w, y + dobra, x + w, y + h, x, y + h,
+                     fill=fundo, outline=cor, width=2)
+    c.create_line(x + w - dobra, y, x + w - dobra, y + dobra, x + w, y + dobra, fill=cor, width=2)
+    for k in (0.5, 0.65, 0.8):
+        c.create_line(x + 5, y + h * k, x + w - 5, y + h * k, fill=cor, width=2)
+
+
+def _icone_arquivo(pai, fundo):
+    c = tk.Canvas(pai, width=40, height=44, bg=fundo, highlightthickness=0)
+    _desenhar_documento(c, 7, 5, VINHO, fundo)
+    return c
+
+
+def _icone_circular(pai, fundo_pai, fundo, glifo, cor, tam=44, fonte=15, contorno=None):
+    c = tk.Canvas(pai, width=tam, height=tam, bg=fundo_pai, highlightthickness=0)
+    c.create_oval(2, 2, tam - 2, tam - 2, fill=fundo, outline=contorno or fundo, width=2)
+    c.create_text(tam / 2, tam / 2, text=glifo, fill=cor, font=(FONTE_SIMBOLOS, fonte, "bold"))
+    return c
+
+
+def _ajustar_quebra(rotulo, referencia, margem=0):
+    """Faz o texto do rótulo quebrar de acordo com a largura atual do contêiner."""
+    referencia.bind("<Configure>",
+                    lambda e: rotulo.configure(wraplength=max(120, e.width - margem)), add="+")
+
+
+def _aplicar_estilos(raiz):
+    estilo = ttk.Style(raiz)
+    estilo.theme_use("clam")
+    raiz.configure(bg=FUNDO)
+    raiz.option_add("*TCombobox*Listbox.font", (FONTE, 10))
+    estilo.configure("Raiz.TFrame", background=FUNDO)
+
+    def botao(nome, fundo, texto, borda, ativo, texto_desab="#9A9296", borda_desab=BORDA,
+              fundo_desab=BRANCO):
+        estilo.configure(nome, background=fundo, foreground=texto, bordercolor=borda,
+                         lightcolor=fundo, darkcolor=fundo, focuscolor=fundo, focusthickness=0,
+                         padding=(14, 9), font=(FONTE, 10, "bold"), relief="flat")
+        estilo.map(nome, background=[("disabled", fundo_desab), ("active", ativo)],
+                   foreground=[("disabled", texto_desab)],
+                   bordercolor=[("disabled", borda_desab)],
+                   lightcolor=[("disabled", fundo_desab), ("active", ativo)],
+                   darkcolor=[("disabled", fundo_desab), ("active", ativo)])
+
+    botao("Primario.TButton", VINHO, BRANCO, VINHO, VINHO_ESCURO,
+          texto_desab=BRANCO, borda_desab="#C9A0A6", fundo_desab="#C9A0A6")
+    botao("Contorno.TButton", BRANCO, VINHO, VINHO, "#FBEFF1")
+    botao("Suave.TButton", BEGE, TEXTO, BEGE_BORDA, "#E8E2DB")
+
+    estilo.configure("TCombobox", fieldbackground=BRANCO, background=BRANCO, bordercolor=BORDA,
+                     lightcolor=BRANCO, darkcolor=BRANCO, arrowcolor=VINHO, padding=7,
+                     foreground=TEXTO)
+    estilo.map("TCombobox",
+               fieldbackground=[("disabled", "#EFEDEE"), ("readonly", BRANCO)],
+               foreground=[("disabled", CINZA)],
+               bordercolor=[("focus", VINHO)])
+
+    estilo.configure("Treeview", background=BRANCO, fieldbackground=BRANCO, foreground=TEXTO,
+                     rowheight=28, borderwidth=0, font=(FONTE, 10))
+    estilo.map("Treeview", background=[("selected", ROSA)], foreground=[("selected", TEXTO)])
+    estilo.configure("Treeview.Heading", background="#F3F1F2", foreground=TEXTO, relief="flat",
+                     font=(FONTE, 10), padding=(8, 6), borderwidth=0)
+    estilo.map("Treeview.Heading", background=[("active", "#EAE6E8")])
+
+
+# -------------------------------------------------------------- componentes
+class Abas(tk.Frame):
+    """Barra de abas plana (texto + traço vinho na aba ativa) com um quadro por aba."""
+
+    def __init__(self, pai):
+        super().__init__(pai, bg=BRANCO)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+        self._barra = tk.Frame(self, bg=BRANCO)
+        self._barra.grid(row=0, column=0, sticky="w")
+        tk.Frame(self, bg=BORDA, height=1).grid(row=1, column=0, sticky="ew")
+        self._corpo = tk.Frame(self, bg=BRANCO)
+        self._corpo.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
+        self._corpo.rowconfigure(0, weight=1)
+        self._corpo.columnconfigure(0, weight=1)
+        self._itens = []
+        self._atual = None
+
+    @property
+    def quantidade(self):
+        return len(self._itens)
+
+    def novo_quadro(self, titulo):
+        quadro = tk.Frame(self._corpo, bg=BRANCO)
+        quadro.grid(row=0, column=0, sticky="nsew")
+        quadro.grid_remove()
+        indice = len(self._itens)
+        celula = tk.Frame(self._barra, bg=BRANCO, cursor="hand2")
+        celula.grid(row=0, column=indice, padx=(0, 26))
+        rotulo = tk.Label(celula, text=titulo, bg=BRANCO, fg=TEXTO, font=(FONTE, 10),
+                          cursor="hand2")
+        rotulo.pack(pady=(4, 0))
+        traco = tk.Frame(celula, bg=BRANCO, height=3)
+        traco.pack(fill="x", pady=(8, 0))
+        for w in (celula, rotulo, traco):
+            w.bind("<Button-1>", lambda _e, i=indice: self.select(i))
+        self._itens.append((rotulo, traco, quadro))
+        if self._atual is None:
+            self.select(0)
+        return quadro
+
+    def titulo(self, indice, texto):
+        self._itens[indice][0].configure(text=texto)
+
+    def select(self, indice):
+        if self._atual is not None:
+            rotulo, traco, quadro = self._itens[self._atual]
+            quadro.grid_remove()
+            rotulo.configure(fg=TEXTO, font=(FONTE, 10))
+            traco.configure(bg=BRANCO)
+        rotulo, traco, quadro = self._itens[indice]
+        quadro.grid()
+        rotulo.configure(fg=VINHO, font=(FONTE, 10, "bold"))
+        traco.configure(bg=VINHO)
+        self._atual = indice
+
+
+class AreaRolavel(tk.Frame):
+    """Contêiner com rolagem vertical para a janela caber em telas menores."""
+
+    def __init__(self, pai, fundo):
+        super().__init__(pai, bg=fundo)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(self, bg=fundo, highlightthickness=0, yscrollincrement=24)
+        barra = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=barra.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        barra.grid(row=0, column=1, sticky="ns")
+        self.conteudo = tk.Frame(self.canvas, bg=fundo)
+        self._janela = self.canvas.create_window((0, 0), window=self.conteudo, anchor="nw")
+        self.conteudo.bind(
+            "<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind(
+            "<Configure>", lambda e: self.canvas.itemconfigure(self._janela, width=e.width))
+        self.bind_all("<MouseWheel>", self._roda, add="+")
+
+    def _roda(self, evento):
+        alvo = evento.widget
+        if isinstance(alvo, (ttk.Treeview, tk.Text, tk.Listbox)):
+            return  # esses widgets rolam sozinhos
+        if not str(alvo).startswith(str(self)):
+            return
+        if self.canvas.yview() != (0.0, 1.0):
+            self.canvas.yview_scroll(-1 if evento.delta > 0 else 1, "units")
+
+
 class App(ttk.Frame):
     def __init__(self, raiz):
-        super().__init__(raiz, padding=12)
+        _aplicar_estilos(raiz)
+        super().__init__(raiz, style="Raiz.TFrame")
         self.raiz = raiz
         self.grid(sticky="nsew")
         raiz.columnconfigure(0, weight=1)
         raiz.rowconfigure(0, weight=1)
         self.columnconfigure(1, weight=1)
-        self.rowconfigure(6, weight=1)
+        self.rowconfigure(0, weight=1)
 
         self.var_relatorio = tk.StringVar()
         self.var_origem = tk.StringVar()
@@ -53,61 +260,293 @@ class App(ttk.Frame):
         self._ultimo_resultado = None
         self._validacao_pronta = None
         self._selecao_simulada = None
+        self._abas_com_contagem = []     # (índice da aba, título-base, treeview)
+        self._metricas = {}
         self._conectar_observadores()
 
-        self._linha_arquivo(0, "Relatório (.xlsx, .xlsm ou .xlsb):", self.var_relatorio, self._escolher_relatorio)
-        self._linha_arquivo(1, "ACIONAMENTOS (.xlsx, .xlsm ou .xlsb):", self.var_origem, self._escolher_origem)
-        self._linha_arquivo(2, "Salvar resultado como (.xlsx):", self.var_saida, self._escolher_saida)
-        self._montar_selecao_cliente(3)
+        self._montar_lateral()
+        area = AreaRolavel(self, FUNDO)
+        area.grid(row=0, column=1, sticky="nsew")
+        pagina = tk.Frame(area.conteudo, bg=FUNDO)
+        pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
+        pagina.columnconfigure(0, weight=7, uniform="col")
+        pagina.columnconfigure(1, weight=6, uniform="col")
 
-        botoes = ttk.Frame(self)
-        botoes.grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 6))
-        self.btn_validar = ttk.Button(botoes, text="1. Validar arquivos", command=self._validar)
-        self.btn_validar.pack(side="left")
-        self.btn_simular = ttk.Button(botoes, text="2. Simular importação", command=self._simular)
-        self.btn_simular.pack(side="left", padx=8)
-        self.btn_gravar = ttk.Button(botoes, text="3. Gravar nova cópia", command=self._gravar, state="disabled")
-        self.btn_gravar.pack(side="left")
+        self._montar_cabecalho(pagina)
 
-        ttk.Label(self, foreground="#555555", wraplength=1000, justify="left", text=(
-            "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice instalado, "
-            "convertidos apenas em uma cópia temporária durante a gravação. A saída é XLSX; se necessário, "
-            "converta-a manualmente para XLSB.")
-        ).grid(row=5, column=0, columnspan=3, sticky="w")
+        # 1. Arquivos de entrada
+        cartao, corpo = self._cartao(pagina, "1", "Arquivos de entrada",
+                                     "Selecione os arquivos que serão utilizados no processamento.")
+        cartao.grid(row=1, column=0, sticky="nsew", pady=(18, 0), padx=(0, 9))
+        corpo.columnconfigure(0, weight=1)
+        self._linha_arquivo(corpo, 0, "Planilha de destino", "Relatório que será atualizado",
+                            self.var_relatorio, self._escolher_relatorio)
+        self._linha_arquivo(corpo, 1, "Planilha de origem", "ACIONAMENTOS (dados brutos)",
+                            self.var_origem, self._escolher_origem)
+        self._linha_arquivo(corpo, 2, "Salvar resultado como", "Nome do arquivo de saída (.xlsx)",
+                            self.var_saida, self._escolher_saida)
 
-        self.abas = ttk.Notebook(self)
-        self.abas.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        # 2. Configuração do relatório
+        cartao, corpo = self._cartao(pagina, "2", "Configuração do relatório",
+                                     "Selecione o cliente e os contratos que serão processados.")
+        cartao.grid(row=1, column=1, sticky="nsew", pady=(18, 0), padx=(9, 0))
+        self._montar_selecao_cliente(corpo)
 
-        self.txt_resumo = self._aba_texto("Resumo")
-        self.tree_atend = self._aba_tabela(m.ABA_ATENDIMENTOS, ["Origem"] + m.COLUNAS_ATENDIMENTOS)
-        self.tree_online = self._aba_tabela(m.ABA_ONLINE, ["Origem"] + m.COLUNAS_ONLINE)
-        self.tree_agendamento = self._aba_tabela(m.ABA_AGENDAMENTO, ["Origem"] + m.COLUNAS_AGENDAMENTO)
+        # 3. Processamento
+        cartao, corpo = self._cartao(pagina, "3", "Processamento",
+                                     "Execute as etapas na ordem indicada para gerar o relatório.")
+        cartao.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(18, 0))
+        self._montar_botoes(corpo)
+
+        # Resultado
+        cartao, corpo = self._cartao(pagina, None, "Resultado do processamento", None)
+        cartao.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(18, 0))
+        pagina.rowconfigure(3, weight=1)
+        self._montar_metricas(corpo)
+        self.abas = Abas(corpo)
+        self.abas.pack(fill="both", expand=True, pady=(18, 0))
+        self._aba_resumo()
+        self.tree_atend = self._aba_tabela(f"Detalhes {m.ABA_ATENDIMENTOS}",
+                                           ["Origem"] + m.COLUNAS_ATENDIMENTOS)
+        self.tree_online = self._aba_tabela(f"Detalhes {m.ABA_ONLINE}",
+                                            ["Origem"] + m.COLUNAS_ONLINE)
+        self.tree_agendamento = self._aba_tabela(f"Detalhes {m.ABA_AGENDAMENTO}",
+                                                 ["Origem"] + m.COLUNAS_AGENDAMENTO)
         self.tree_contatos_ativos = self._aba_tabela(
             m.ABA_CONTATOS_ATIVOS, ["Origem"] + m.COLUNAS_CONTATOS_ATIVOS)
         self.tree_pend = self._aba_tabela("Pendências", ["Aba de origem", "Linha", "Motivo"])
 
-    # ------------------------------------------------------------ construção
-    def _linha_arquivo(self, linha, rotulo, variavel, comando):
-        ttk.Label(self, text=rotulo).grid(row=linha, column=0, sticky="w", pady=3)
-        ttk.Entry(self, textvariable=variavel).grid(row=linha, column=1, sticky="ew", padx=8)
-        ttk.Button(self, text="Selecionar…", command=comando).grid(row=linha, column=2)
+        self._configurar_grupos(None)
+        self._limpar_tabelas()
 
-    def _aba_texto(self, titulo):
-        quadro = ttk.Frame(self.abas)
-        self.abas.add(quadro, text=titulo)
-        texto = tk.Text(quadro, wrap="word", height=18, state="disabled")
-        barra = ttk.Scrollbar(quadro, command=texto.yview)
-        texto.configure(yscrollcommand=barra.set)
-        texto.pack(side="left", fill="both", expand=True)
-        barra.pack(side="right", fill="y")
-        return texto
+    # ------------------------------------------------------------ construção
+    def _montar_lateral(self):
+        lateral = tk.Frame(self, bg=LATERAL, width=240)
+        lateral.grid(row=0, column=0, sticky="ns")
+        lateral.pack_propagate(False)
+
+        logo = tk.Frame(lateral, bg=LATERAL)
+        logo.pack(fill="x", padx=20, pady=(22, 26))
+        c = tk.Canvas(logo, width=44, height=44, bg=LATERAL, highlightthickness=0)
+        for i, alto in enumerate((14, 22, 30, 38)):
+            c.create_rectangle(4 + i * 10, 40 - alto, 10 + i * 10, 40, fill=BRANCO, outline=BRANCO)
+        c.create_line(2, 41, 44, 41, fill=BRANCO, width=2)
+        c.pack(side="left")
+        tk.Label(logo, text="Automação\nde Relatórios", bg=LATERAL, fg=BRANCO, justify="left",
+                 font=(FONTE, 12, "bold")).pack(side="left", padx=(10, 0))
+
+        for icone, nome in (("⌂", "Início"), ("◷", "Histórico"), ("⚙", "Configurações"),
+                            ("?", "Ajuda")):
+            fundo = LATERAL_ATIVO if nome == "Início" else LATERAL
+            item = tk.Frame(lateral, bg=fundo, cursor="hand2")
+            item.pack(fill="x", padx=14, pady=3)
+            tk.Label(item, text=icone, bg=fundo, fg=BRANCO, width=2, cursor="hand2",
+                     font=(FONTE_SIMBOLOS, 14)).pack(side="left", padx=(12, 6), pady=10)
+            tk.Label(item, text=nome, bg=fundo, fg=BRANCO, cursor="hand2",
+                     font=(FONTE, 11)).pack(side="left")
+            for w in (item, *item.winfo_children()):
+                w.bind("<Button-1>", lambda _e, n=nome: self._navegar(n))
+
+        tk.Label(lateral, text=f"Automação de Planilhas\n{VERSAO}", bg=LATERAL, fg="#F0D9DC",
+                 justify="left", font=(FONTE, 9)).pack(side="bottom", anchor="w", padx=22,
+                                                        pady=(0, 20))
+
+    def _navegar(self, nome):
+        if nome == "Ajuda":
+            messagebox.showinfo(TITULO, TEXTO_AJUDA)
+        elif nome != "Início":
+            messagebox.showinfo(TITULO, f"A área “{nome}” ainda não está disponível nesta versão.")
+
+    def _montar_cabecalho(self, pagina):
+        cab = tk.Frame(pagina, bg=FUNDO)
+        cab.grid(row=0, column=0, columnspan=2, sticky="ew")
+        c = tk.Canvas(cab, width=58, height=58, bg=FUNDO, highlightthickness=0)
+        _retangulo_arredondado(c, 1, 1, 57, 57, 12, fill=ROSA, outline=ROSA)
+        _desenhar_documento(c, 16, 12, VINHO, ROSA, w=26, h=34)
+        c.pack(side="left")
+        textos = tk.Frame(cab, bg=FUNDO)
+        textos.pack(side="left", padx=(16, 0))
+        tk.Label(textos, text="Automação de Relatórios", bg=FUNDO, fg=TEXTO,
+                 font=(FONTE, 20, "bold")).pack(anchor="w")
+        tk.Label(textos, text="Processamento e atualização de planilhas de forma rápida e segura",
+                 bg=FUNDO, fg=CINZA, font=(FONTE, 11)).pack(anchor="w")
+
+    @staticmethod
+    def _cartao(pai, numero, titulo, subtitulo):
+        cartao = tk.Frame(pai, bg=BRANCO, highlightthickness=1, highlightbackground=BORDA)
+        cabeca = tk.Frame(cartao, bg=BRANCO)
+        cabeca.pack(fill="x", padx=20, pady=(16, 0))
+        if numero:
+            tk.Label(cabeca, text=f"{numero}.", bg=BRANCO, fg=VINHO,
+                     font=(FONTE, 15, "bold")).pack(side="left")
+        tk.Label(cabeca, text=titulo, bg=BRANCO, fg=TEXTO,
+                 font=(FONTE, 14, "bold")).pack(side="left", padx=(8 if numero else 0, 0))
+        if subtitulo:
+            tk.Label(cartao, text=subtitulo, bg=BRANCO, fg=CINZA,
+                     font=(FONTE, 10)).pack(anchor="w", padx=20, pady=(2, 0))
+        corpo = tk.Frame(cartao, bg=BRANCO)
+        corpo.pack(fill="both", expand=True, padx=20, pady=(12, 18))
+        return cartao, corpo
+
+    def _linha_arquivo(self, pai, linha, titulo, subtitulo, variavel, comando):
+        quadro = tk.Frame(pai, bg=BRANCO, highlightthickness=1, highlightbackground=BORDA)
+        quadro.grid(row=linha, column=0, sticky="ew", pady=(0, 8))
+        quadro.columnconfigure(2, weight=1)
+        quadro.columnconfigure(3, minsize=34)
+        quadro.columnconfigure(5, minsize=34)
+        _icone_arquivo(quadro, BRANCO).grid(row=0, column=0, padx=(12, 8), pady=10)
+        textos = tk.Frame(quadro, bg=BRANCO)
+        textos.grid(row=0, column=1, sticky="w")
+        tk.Label(textos, text=titulo, bg=BRANCO, fg=TEXTO,
+                 font=(FONTE, 10, "bold")).pack(anchor="w")
+        tk.Label(textos, text=subtitulo, bg=BRANCO, fg=CINZA, font=(FONTE, 9)).pack(anchor="w")
+        nome = tk.Label(quadro, bg=BRANCO, anchor="w", width=22, font=(FONTE, 10))
+        nome.grid(row=0, column=2, sticky="ew", padx=10)
+        ok = _icone_circular(quadro, BRANCO, VERDE, "✔", BRANCO, tam=26, fonte=10)
+        ok.grid(row=0, column=3)
+        ttk.Button(quadro, text="Selecionar…", style="Suave.TButton", command=comando
+                   ).grid(row=0, column=4, padx=(4, 0))
+        limpar = tk.Label(quadro, text="✕", bg=BRANCO, fg=CINZA, cursor="hand2",
+                          font=(FONTE_SIMBOLOS, 11))
+        limpar.grid(row=0, column=5)
+        limpar.bind("<Button-1>", lambda _e: variavel.set(""))
+
+        def atualizar(*_):
+            caminho = variavel.get().strip()
+            if caminho:
+                nome.configure(text=_abreviar(Path(caminho).name), fg=TEXTO)
+                ok.grid()
+                limpar.grid()
+            else:
+                nome.configure(text="Nenhum arquivo selecionado", fg=CINZA)
+                ok.grid_remove()
+                limpar.grid_remove()
+
+        variavel.trace_add("write", atualizar)
+        atualizar()
+
+    def _montar_selecao_cliente(self, corpo):
+        corpo.columnconfigure(0, weight=1)
+        tk.Label(corpo, text="Cliente", bg=BRANCO, fg=TEXTO, font=(FONTE, 10)
+                 ).grid(row=0, column=0, sticky="w")
+        linha = tk.Frame(corpo, bg=BRANCO)
+        linha.grid(row=1, column=0, sticky="ew", pady=(4, 14))
+        linha.columnconfigure(0, weight=1)
+        self.cb_cliente = ttk.Combobox(linha, textvariable=self.var_cliente, font=(FONTE, 10))
+        self.cb_cliente.grid(row=0, column=0, sticky="ew")
+        self.cb_cliente.bind("<KeyRelease>", self._filtrar_clientes)
+        self.cb_cliente.bind("<<ComboboxSelected>>", self._cliente_escolhido)
+        self.btn_carregar = ttk.Button(linha, text="Carregar clientes", style="Contorno.TButton",
+                                       command=self._carregar_clientes)
+        self.btn_carregar.grid(row=0, column=1, padx=(10, 0))
+
+        tk.Label(corpo, text="Contratos", bg=BRANCO, fg=TEXTO, font=(FONTE, 10)
+                 ).grid(row=2, column=0, sticky="w")
+        self.cb_grupo = ttk.Combobox(corpo, textvariable=self.var_grupo, state="disabled",
+                                     font=(FONTE, 10))
+        self.cb_grupo.grid(row=3, column=0, sticky="ew", pady=(4, 14))
+
+        info = tk.Frame(corpo, bg=AZUL_CLARO, highlightthickness=1, highlightbackground="#D5E2F2")
+        info.grid(row=4, column=0, sticky="ew")
+        _icone_circular(info, AZUL_CLARO, AZUL_CLARO, "i", AZUL, tam=28, fonte=11,
+                        contorno=AZUL).pack(side="left", padx=(12, 10), pady=12)
+        self.lbl_cliente_info = tk.Label(info, bg=AZUL_CLARO, fg=TEXTO, justify="left",
+                                         anchor="w", font=(FONTE, 10), text=TEXTO_INFO_INICIAL)
+        self.lbl_cliente_info.pack(side="left", fill="x", expand=True, padx=(0, 12), pady=10)
+        _ajustar_quebra(self.lbl_cliente_info, info, margem=70)
+
+    def _montar_botoes(self, corpo):
+        for col in range(3):
+            corpo.columnconfigure(col, weight=1, uniform="proc")
+        definicoes = (
+            ("✔  Validar arquivos", "Contorno.TButton", self._validar, "normal",
+             "Verifica se os arquivos e abas estão corretos."),
+            ("▷  Simular importação", "Contorno.TButton", self._simular, "normal",
+             "Mostra uma prévia das alterações sem modificar os arquivos."),
+            ("⬇  Gravar nova cópia", "Primario.TButton", self._gravar, "disabled",
+             "Gera uma nova cópia do relatório com as alterações aplicadas."),
+        )
+        botoes = []
+        for col, (texto, estilo, comando, estado, descricao) in enumerate(definicoes):
+            quadro = tk.Frame(corpo, bg=BRANCO)
+            quadro.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+            b = ttk.Button(quadro, text=texto, style=estilo, command=comando, state=estado)
+            b.pack(fill="x")
+            d = tk.Label(quadro, text=descricao, bg=BRANCO, fg=CINZA, font=(FONTE, 9),
+                         justify="center")
+            d.pack(pady=(8, 0))
+            _ajustar_quebra(d, quadro, margem=8)
+            botoes.append(b)
+        self.btn_validar, self.btn_simular, self.btn_gravar = botoes
+
+    def _montar_metricas(self, corpo):
+        linha = tk.Frame(corpo, bg=BRANCO)
+        linha.pack(fill="x")
+        definicoes = (
+            ("identificados", "Registros identificados", "Total de registros lidos nos arquivos.",
+             VERDE_CLARO, VERDE, "▤"),
+            ("importar", "Registros para importar", "Registros que serão incluídos na planilha.",
+             VERDE_CLARO, VERDE, "✔"),
+            ("avisos", "Avisos", "Informações que precisam de atenção.",
+             AMARELO_CLARO, AMARELO, "⚠"),
+            ("erros", "Erros", LEGENDA_ERROS, VERMELHO_CLARO, VERMELHO, "✖"),
+        )
+        for col, (chave, titulo, legenda, fundo, cor, glifo) in enumerate(definicoes):
+            linha.columnconfigure(col, weight=1, uniform="metrica")
+            cartao = tk.Frame(linha, bg=BRANCO, highlightthickness=1, highlightbackground=BORDA)
+            cartao.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
+            _icone_circular(cartao, BRANCO, fundo, glifo, cor).pack(
+                side="left", anchor="n", padx=(14, 12), pady=14)
+            textos = tk.Frame(cartao, bg=BRANCO)
+            textos.pack(side="left", fill="both", expand=True, pady=12, padx=(0, 10))
+            valor, texto_legenda = tk.StringVar(value="–"), tk.StringVar(value=legenda)
+            tk.Label(textos, text=titulo, bg=BRANCO, fg=TEXTO, font=(FONTE, 10)
+                     ).pack(anchor="w")
+            tk.Label(textos, textvariable=valor, bg=BRANCO, fg=TEXTO,
+                     font=(FONTE, 22, "bold")).pack(anchor="w")
+            rotulo = tk.Label(textos, textvariable=texto_legenda, bg=BRANCO, fg=CINZA,
+                              font=(FONTE, 8), justify="left", anchor="w")
+            rotulo.pack(anchor="w", fill="x")
+            _ajustar_quebra(rotulo, textos, margem=4)
+            self._metricas[chave] = (valor, texto_legenda)
+
+    def _aba_resumo(self):
+        """Aba Resumo: tabela de totais + texto detalhado (validação, erros, resumo)."""
+        quadro = self.abas.novo_quadro("Resumo")
+        quadro.columnconfigure(0, weight=1)
+        self.tree_resumo = ttk.Treeview(quadro, columns=("tipo", "descricao", "qtd"),
+                                        show="headings", height=5)
+        self.tree_resumo.heading("tipo", text="Tipo", anchor="w")
+        self.tree_resumo.heading("descricao", text="Descrição", anchor="w")
+        self.tree_resumo.heading("qtd", text="Quantidade", anchor="e")
+        self.tree_resumo.column("tipo", width=170, stretch=False)
+        self.tree_resumo.column("descricao", width=500, stretch=True)
+        self.tree_resumo.column("qtd", width=130, stretch=False, anchor="e")
+        self.tree_resumo.tag_configure("aviso", foreground="#9A6400")
+        self.tree_resumo.tag_configure("erro", foreground=VERMELHO)
+        self.tree_resumo.grid(row=0, column=0, sticky="ew")
+
+        tk.Label(quadro, text="Detalhes", bg=BRANCO, fg=TEXTO, font=(FONTE, 10, "bold")
+                 ).grid(row=1, column=0, sticky="w", pady=(14, 4))
+        caixa = tk.Frame(quadro, bg=BRANCO, highlightthickness=1, highlightbackground=BORDA)
+        caixa.grid(row=2, column=0, sticky="nsew")
+        caixa.columnconfigure(0, weight=1)
+        caixa.rowconfigure(0, weight=1)
+        quadro.rowconfigure(2, weight=1)
+        self.txt_resumo = tk.Text(caixa, wrap="word", height=9, state="disabled", relief="flat",
+                                  bg=BRANCO, fg=TEXTO, font=(FONTE, 10), padx=12, pady=10,
+                                  highlightthickness=0)
+        barra = ttk.Scrollbar(caixa, command=self.txt_resumo.yview)
+        self.txt_resumo.configure(yscrollcommand=barra.set)
+        self.txt_resumo.grid(row=0, column=0, sticky="nsew")
+        barra.grid(row=0, column=1, sticky="ns")
 
     def _aba_tabela(self, titulo, colunas):
-        quadro = ttk.Frame(self.abas)
-        self.abas.add(quadro, text=titulo)
-        tree = ttk.Treeview(quadro, columns=colunas, show="headings")
+        indice = self.abas.quantidade
+        quadro = self.abas.novo_quadro(titulo)
+        tree = ttk.Treeview(quadro, columns=colunas, show="headings", height=8)
         for c in colunas:
-            tree.heading(c, text=c)
+            tree.heading(c, text=c, anchor="w")
             tree.column(c, width=120, minwidth=60)
         vbar = ttk.Scrollbar(quadro, command=tree.yview)
         hbar = ttk.Scrollbar(quadro, orient="horizontal", command=tree.xview)
@@ -117,26 +556,8 @@ class App(ttk.Frame):
         tree.grid(row=0, column=0, sticky="nsew")
         vbar.grid(row=0, column=1, sticky="ns")
         hbar.grid(row=1, column=0, sticky="ew")
+        self._abas_com_contagem.append((indice, titulo, tree))
         return tree
-
-    def _montar_selecao_cliente(self, linha):
-        quadro = ttk.LabelFrame(self, text="Cliente do relatório", padding=8)
-        quadro.grid(row=linha, column=0, columnspan=3, sticky="ew", pady=(8, 0))
-        quadro.columnconfigure(1, weight=1)
-        ttk.Label(quadro, text="Cliente:").grid(row=0, column=0, sticky="w")
-        self.cb_cliente = ttk.Combobox(quadro, textvariable=self.var_cliente, width=48)
-        self.cb_cliente.grid(row=0, column=1, sticky="ew", padx=8)
-        self.cb_cliente.bind("<KeyRelease>", self._filtrar_clientes)
-        self.cb_cliente.bind("<<ComboboxSelected>>", self._cliente_escolhido)
-        self.btn_carregar = ttk.Button(quadro, text="Carregar clientes", command=self._carregar_clientes)
-        self.btn_carregar.grid(row=0, column=2)
-        ttk.Label(quadro, text="Contratos:").grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.cb_grupo = ttk.Combobox(quadro, textvariable=self.var_grupo, state="disabled", width=48)
-        self.cb_grupo.grid(row=1, column=1, sticky="ew", padx=8, pady=(6, 0))
-        self.lbl_cliente_info = ttk.Label(quadro, foreground="#555555", wraplength=900, justify="left",
-                                          text="Selecione o ACIONAMENTOS para listar os clientes. "
-                                               "Digite no campo Cliente para filtrar a lista.")
-        self.lbl_cliente_info.grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     # ------------------------------------------------------- seleção de cliente
     def _conectar_observadores(self):
@@ -200,17 +621,23 @@ class App(ttk.Frame):
         self._configurar_grupos(self._clientes_por_rotulo.get(self.var_cliente.get()))
 
     def _configurar_grupos(self, info):
-        """Habilita a escolha do grupo de contratos só para clientes que exigem (E+ Saúde)."""
+        """Habilita a escolha do grupo de contratos só para clientes que exigem (E+ Saúde).
+
+        Os textos de orientação ('Selecione…') ficam na própria variável, mas nunca
+        coincidem com um rótulo real, então _selecao_atual os trata como 'sem grupo'.
+        """
         self._grupos_por_rotulo = {}
         self.var_grupo.set("")
         if info is None:
             self.cb_grupo.configure(values=(), state="disabled")
+            self.var_grupo.set(PLACEHOLDER_GRUPO_VAZIO)
             return
         if info.exige_grupo:
             for grupo in grupos_do_cliente(info.chave):
                 rotulo = f"{grupo.nome}  ({info.grupos.get(grupo.nome, 0)} registros)"
                 self._grupos_por_rotulo[rotulo] = grupo.nome
             self.cb_grupo.configure(values=list(self._grupos_por_rotulo), state="readonly")
+            self.var_grupo.set(PLACEHOLDER_GRUPO)
             detalhe = (f" {info.sem_grupo} registro(s) de contratos sem relatório serão ignorados."
                        if info.sem_grupo else "")
             self.lbl_cliente_info.configure(
@@ -281,6 +708,7 @@ class App(ttk.Frame):
         self._atualizar_botao_gravar()
         if isinstance(exc, ErroValidacao):
             self._mostrar_texto(self._texto_erros(exc.erros))
+            self._definir_metricas(erros=len(exc.erros), legenda_erros=LEGENDA_ERROS_VALIDACAO)
             messagebox.showerror(TITULO, "Foram encontrados problemas. Veja os detalhes na aba Resumo.")
         else:
             self._falha_inesperada(exc)
@@ -318,16 +746,46 @@ class App(ttk.Frame):
         self.txt_resumo.configure(state="disabled")
         self.abas.select(0)
 
+    def _definir_metricas(self, identificados=None, importar=None, avisos=None, erros=None,
+                          legenda_erros=LEGENDA_ERROS):
+        for chave, valor in (("identificados", identificados), ("importar", importar),
+                             ("avisos", avisos), ("erros", erros)):
+            self._metricas[chave][0].set("–" if valor is None else _milhar(valor))
+        self._metricas["erros"][1].set(legenda_erros)
+
+    def _atualizar_contagens(self):
+        for indice, titulo, tree in self._abas_com_contagem:
+            self.abas.titulo(indice, f"{titulo} ({_milhar(len(tree.get_children()))})")
+
     def _limpar_tabelas(self):
         for tree in (self.tree_atend, self.tree_online, self.tree_agendamento,
-                     self.tree_contatos_ativos, self.tree_pend):
+                     self.tree_contatos_ativos, self.tree_pend, self.tree_resumo):
             tree.delete(*tree.get_children())
+        self._definir_metricas()
+        self._atualizar_contagens()
 
     def _preencher(self, tree, colunas, linhas):
         for lin in linhas:
             valores = [f"{lin.aba_origem}, linha {lin.linha_origem}"]
             valores += [formatar_valor(c, v) for c, v in zip(colunas, lin.valores)]
             tree.insert("", "end", values=valores)
+
+    def _preencher_resumo(self, res, importar):
+        glifos = {"sucesso": "✔  Sucesso", "aviso": "⚠  Aviso", "erro": "✖  Erro"}
+        linhas = [("sucesso", "Registros que serão importados", importar)]
+        for aba, itens in ((m.ABA_ATENDIMENTOS, res.atendimentos), (m.ABA_ONLINE, res.online),
+                           (m.ABA_AGENDAMENTO, res.agendamentos),
+                           (m.ABA_CONTATOS_ATIVOS, res.contatos_ativos)):
+            linhas.append(("sucesso", f"Registros de {aba}", len(itens)))
+        if res.pendencias:
+            linhas.append(("aviso", "Pendências para revisão (não serão gravadas)",
+                           len(res.pendencias)))
+        alertas = getattr(res, "alertas", None) or ()
+        if alertas:
+            linhas.append(("aviso", "Alertas que exigem atenção antes de gravar", len(alertas)))
+        for tipo, descricao, qtd in linhas:
+            self.tree_resumo.insert("", "end", values=(glifos[tipo], descricao, _milhar(qtd)),
+                                    tags=(tipo,) if tipo != "sucesso" else ())
 
     def _parametros(self):
         return (self.var_relatorio.get().strip(), self.var_origem.get().strip(),
@@ -377,9 +835,12 @@ class App(ttk.Frame):
             return
         if v.erros:
             self._mostrar_texto(self._texto_erros(v.erros, v.avisos))
+            self._definir_metricas(avisos=len(v.avisos), erros=len(v.erros),
+                                   legenda_erros=LEGENDA_ERROS_VALIDACAO)
             messagebox.showerror(TITULO, "Foram encontrados problemas nos arquivos.\nVeja os detalhes na aba Resumo.")
             return
         self._validacao_pronta = v
+        self._definir_metricas(avisos=len(v.avisos), erros=0)
         linhas = ["Arquivos válidos. Nenhum arquivo foi alterado.", "", "Abas de origem reconhecidas:"]
         linhas += [f"  - {o.titulo} (cabeçalho na linha {o.linha_cabecalho})" for o in v.origens.values()]
         linhas += ["", "Destinos no relatório:"]
@@ -423,6 +884,16 @@ class App(ttk.Frame):
         self._preencher(self.tree_contatos_ativos, m.COLUNAS_CONTATOS_ATIVOS, res.contatos_ativos)
         for o in res.pendencias:
             self.tree_pend.insert("", "end", values=(o.aba_origem, o.linha_origem, o.mensagem))
+
+        importar = (len(res.atendimentos) + len(res.online) + len(res.agendamentos)
+                    + len(res.contatos_ativos))
+        pendencias = len(res.pendencias)
+        avisos_validacao = getattr(getattr(res, "validacao", None), "avisos", None) or ()
+        avisos = len(getattr(res, "alertas", None) or ()) + len(avisos_validacao)
+        # "Identificados" = o que será importado + o que ficou de fora como pendência.
+        self._definir_metricas(importar + pendencias, importar, avisos, pendencias)
+        self._preencher_resumo(res, importar)
+        self._atualizar_contagens()
 
     def _simulacao_concluida(self, res, relatorio_snapshot=None, origem_snapshot=None,
                              selecao_snapshot=None):
@@ -514,9 +985,14 @@ class App(ttk.Frame):
 
 
 def iniciar():
+    try:  # nitidez em telas de alta densidade no Windows
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
     raiz = tk.Tk()
     raiz.title(TITULO)
-    raiz.geometry("1100x680")
-    raiz.minsize(800, 500)
+    raiz.geometry("1320x900")
+    raiz.minsize(1040, 640)
     App(raiz)
     raiz.mainloop()
