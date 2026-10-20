@@ -292,7 +292,7 @@ def campo_gravacao(destino: str, cabecalho: str):
 # ------------------------------------------------------ clientes e contratos
 # Um relatório é gerado POR CLIENTE (todos os contratos do cliente juntos), exceto
 # nos clientes listados em GRUPOS_POR_CLIENTE, cujos relatórios são separados por
-# grupo de contratos (hoje, apenas a E+ Saúde).
+# grupo de contratos (E+ Saúde e Cardif).
 #
 # Todos os nomes abaixo são comparados já normalizados (sem acento, minúsculas).
 
@@ -335,6 +335,11 @@ GRUPOS_POR_CLIENTE = {
         GrupoContrato("77MED", inicia=("77med",), igual=("ubs digital sao caetano do sul",)),
         GrupoContrato("BENEMED", inicia=("benemed",)),
         GrupoContrato("BOAVI", igual=("boavi",)),
+    ),
+    "cardif": (
+        GrupoContrato("BRB AP", contem=("brb ap",)),
+        GrupoContrato("FATURA PROTEGIDA NEON", contem=("fatura protegida neon",)),
+        GrupoContrato("MAGALU", contem=("protecao bem estar", "protecao saude")),
     ),
 }
 

@@ -2,8 +2,8 @@
 
 Regra de negócio:
   * Um relatório é de UM cliente (todos os contratos dele reunidos).
-  * Exceção: nos clientes de mapeamento.GRUPOS_POR_CLIENTE (E+ Saúde) o relatório
-    é por GRUPO de contratos (PLUGIN, 77MED, BENEMED, BOAVI).
+  * Exceção: nos clientes de mapeamento.GRUPOS_POR_CLIENTE (E+ Saúde e Cardif) o
+    relatório é por GRUPO de contratos.
   * Clientes de mapeamento.CLIENTES_SEM_RELATORIO (CASOS 99) não geram relatório.
 
 A comparação usa sempre o texto NORMALIZADO (sem acento/caixa/espaços/tabulações),
