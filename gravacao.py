@@ -606,6 +606,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
         with ZipFile(relatorio_gravacao, "r") as origem_zip:
             abas, epoch = _mapear_abas(origem_zip)
             substituicoes = {}
+            removidas = set()
             styles_atualizados, resolver_estilo_data = _preparar_estilos_data(origem_zip)
             for chave, registros in (
                 ("ATENDIMENTOS", resultado.atendimentos),
@@ -633,6 +634,36 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                     origem_zip, caminho_planilha, info, registros, chave, epoch,
                     resolver_estilo_data, resultado,
                 ))
+            # A frequência é calculada somente sobre as linhas que a simulação
+            # destinou às abas operacionais, sem reler as abas de origem.
+            from frequencia import atualizar_frequencias
+            frequencia_xml, frequencia_resumo = atualizar_frequencias(
+                origem_zip, abas, resultado)
+            substituicoes.update(frequencia_xml)
+            resultado.frequencia = frequencia_resumo
+            if frequencia_xml and "xl/calcChain.xml" in origem_zip.namelist():
+                # As células de quantidade podem deixar de ser fórmulas. O
+                # calcChain original passa então a apontar para fórmulas que
+                # já não existem; removê-lo é o comportamento recomendado do
+                # OOXML, e o Excel o recria quando necessário.
+                removidas.add("xl/calcChain.xml")
+                rel_path = "xl/_rels/workbook.xml.rels"
+                rel_root = _xml_ler(origem_zip.read(rel_path))
+                for rel in list(rel_root.findall(_q(_NS_REL_PKG, "Relationship"))):
+                    target = rel.get("Target", "")
+                    if target == "calcChain.xml" or target.endswith("/calcChain.xml"):
+                        rel_root.remove(rel)
+                substituicoes[rel_path] = _xml_serializar(
+                    rel_root, origem_zip.read(rel_path))
+
+                tipos_path = "[Content_Types].xml"
+                tipos_root = _xml_ler(origem_zip.read(tipos_path))
+                ns_ct = "http://schemas.openxmlformats.org/package/2006/content-types"
+                for override in list(tipos_root.findall(_q(ns_ct, "Override"))):
+                    if override.get("PartName") == "/xl/calcChain.xml":
+                        tipos_root.remove(override)
+                substituicoes[tipos_path] = _xml_serializar(
+                    tipos_root, origem_zip.read(tipos_path))
             styles_xml = styles_atualizados()
             if styles_xml is not None:
                 substituicoes["xl/styles.xml"] = styles_xml
@@ -642,6 +673,8 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
             try:
                 with ZipFile(temporario, "w") as destino_zip:
                     for entrada in origem_zip.infolist():
+                        if entrada.filename in removidas:
+                            continue
                         conteudo = substituicoes.get(entrada.filename)
                         if conteudo is None:
                             conteudo = origem_zip.read(entrada.filename)

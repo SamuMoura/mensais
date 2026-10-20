@@ -43,6 +43,7 @@ class Resultado:
     lidos_por_aba: dict = field(default_factory=dict)  # título da aba -> nº de registros
     linha_livre: dict = field(default_factory=dict)    # chave do destino -> linha
     validacao: object = None                           # snapshot reutilizável para gravação
+    frequencia: dict = field(default_factory=dict)     # resumo preenchido durante a gravação
 
     @property
     def total_lidos(self):
@@ -217,6 +218,26 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
         for aviso in decisao.avisos:
             res.avisos.append(Ocorrencia(aba, num, aviso))
 
+        if (m.chave_aba_origem(aba) == "acionamentos"
+                and normalizar(reg.get("motivo")) not in regras.MOTIVOS_COM_ESPECIALIDADE
+                and normalizar(reg.get("motivo")) not in {
+                    "cancelamento", "duvidas e informacoes", "desconto em medicamento",
+                    "descontos em medicamentos", "informacao sobre agendamento", "check up",
+                    "reclamacao", "reset de senha", "reset de senha app/portal",
+                    "validacao de cadastro", "inclusao de dependentes",
+                    "inclusao de dependente", "movimentacao cadastral", "subsidio em medicamentos",
+                    "consulta anual medicfacil", "checkup", "check-up", "assistencia pet",
+                    "orcamento de consulta", "orcamento de exame", "orcamentos",
+                    "orcamento de consulta/exame", "orcamento de consulta/examaes",
+                    "orcamento consulta e exame", "orientacao de triagem", "triagem",
+                    "orientacao saude",
+                }):
+            res.pendencias.append(Ocorrencia(
+                aba, num,
+                f"Motivo '{reg.get('motivo')}' não está entre as categorias da frequência; "
+                "o registro será contabilizado em 'Dúvidas e Informações'."
+            ))
+
         if decisao.destino == regras.PENDENCIA:
             res.pendencias.append(Ocorrencia(aba, num, decisao.pendencia))
         else:
@@ -276,6 +297,11 @@ def formatar_resumo(res: Resultado) -> str:
     if res.ignorados_contato_ativo:
         linhas.append("  - Contatos ativos ignorados por Tipo Solicitação diferente de "
                       f"'CONTATO ATIVO': {res.ignorados_contato_ativo}.")
+    if res.frequencia:
+        abas = ", ".join(res.frequencia.get("abas", ())) or "nenhuma aba compatível encontrada"
+        meses = ", ".join(str(mes) for mes in res.frequencia.get("meses", ())) or "nenhum"
+        linhas.append(f"  - Frequência: ano {res.frequencia.get('ano', '?')}, "
+                      f"mês(es) {meses}; abas atualizadas: {abas}.")
     linhas.append(f"  - Pendências (não gravadas): {len(res.pendencias)}")
 
     if res.pendencias:

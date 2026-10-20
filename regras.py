@@ -21,6 +21,7 @@ MOTIVOS_COM_ESPECIALIDADE = frozenset(normalizar(m) for m in (
 ))
 MOTIVO_TELESSAUDE = normalizar("CONSULTA TELESAÚDE")
 MOTIVO_CANCELAMENTO = normalizar("CANCELAMENTO")
+MOTIVOS_NAO_AUTOMATICOS = frozenset({MOTIVO_CANCELAMENTO, normalizar("CHAT SEM INTERAÇÃO")})
 PENDENCIA_CANCELAMENTO = ("Tipo Solicitação 'CANCELAMENTO': não é gravado automaticamente; "
                           "tratar manualmente.")
 
@@ -47,8 +48,8 @@ class Decisao:
 
 
 def eh_cancelamento(registro: dict) -> bool:
-    """Tipo Solicitação igual a CANCELAMENTO (comparação normalizada, igualdade exata)."""
-    return normalizar(registro.get("motivo")) == MOTIVO_CANCELAMENTO
+    """Motivos que não devem ser gravados automaticamente."""
+    return normalizar(registro.get("motivo")) in MOTIVOS_NAO_AUTOMATICOS
 
 
 def calcular_comentario(registro: dict):

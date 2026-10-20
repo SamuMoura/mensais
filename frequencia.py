@@ -1,0 +1,382 @@
+"""Atualização das abas de frequência mensal sem regravar o workbook inteiro.
+
+As contagens são calculadas exclusivamente a partir das linhas que a simulação
+já destinou às abas operacionais do relatório. Fórmulas, estilos e tabelas da
+aba de frequência são preservados; somente células de quantidade são alteradas.
+"""
+from collections import defaultdict
+from datetime import date, datetime
+import re
+from xml.etree import ElementTree as ET
+
+from texto import normalizar
+
+_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+_MONTHS = {
+    "janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4,
+    "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
+    "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
+}
+_FREQUENCIA_ALIASES = (
+    "% Frequencia Serviço", "% Frequencia de Uso", "% Frequencia de Uso - UBS",
+)
+_ESPECIALIDADES_FREQUENCIA = frozenset({
+    "cardiologia", "clinico geral", "dermatologia",
+    "ginecologia e obstetricia", "odontologia", "oftalmologia",
+    "ortopedia e traumatologia", "pediatria", "exame de analises clinicas",
+    "exame de imagem",
+})
+
+
+def _q(nome):
+    return f"{{{_NS}}}{nome}"
+
+
+def _coluna_referencia(ref):
+    return re.match(r"([A-Z]+)", ref or "").group(1)
+
+
+def _coluna_numero(ref):
+    texto = _coluna_referencia(ref)
+    valor = 0
+    for caractere in texto:
+        valor = valor * 26 + ord(caractere) - 64
+    return valor
+
+
+def _valor_compartilhado(zipfile, indice, compartilhadas):
+    try:
+        raiz = compartilhadas[indice]
+    except (IndexError, TypeError):
+        return ""
+    textos = [n.text or "" for n in raiz.iter(_q("t"))]
+    return "".join(textos)
+
+
+def _compartilhadas(zipfile):
+    nome = "xl/sharedStrings.xml"
+    if nome not in zipfile.namelist():
+        return []
+    raiz = ET.fromstring(zipfile.read(nome))
+    return list(raiz.findall(_q("si")))
+
+
+def _texto_celula(celula, compartilhadas):
+    tipo = celula.get("t")
+    if tipo == "s":
+        valor = celula.find(_q("v"))
+        return _valor_compartilhado(None, int(valor.text), compartilhadas) if valor is not None else ""
+    if tipo == "inlineStr":
+        return "".join(n.text or "" for n in celula.iter(_q("t")))
+    valor = celula.find(_q("v"))
+    return valor.text if valor is not None and valor.text is not None else ""
+
+
+def _linhas(raiz, compartilhadas):
+    resultado = []
+    dados = raiz.find(_q("sheetData"))
+    if dados is None:
+        return resultado
+    for linha in dados.findall(_q("row")):
+        valores = {}
+        for celula in linha.findall(_q("c")):
+            ref = celula.get("r", "")
+            if ref:
+                valores[_coluna_numero(ref)] = _texto_celula(celula, compartilhadas)
+        resultado.append((int(linha.get("r", len(resultado) + 1)), valores, linha))
+    return resultado
+
+
+def _definir_vazio(celula):
+    celula.attrib.pop("t", None)
+    for nome in ("v", "is", "f"):
+        filho = celula.find(_q(nome))
+        if filho is not None:
+            celula.remove(filho)
+
+
+def _definir_numero(celula, valor):
+    celula.attrib.pop("t", None)
+    for nome in ("is", "f"):
+        filho = celula.find(_q(nome))
+        if filho is not None:
+            celula.remove(filho)
+    filho = celula.find(_q("v"))
+    if filho is None:
+        filho = ET.SubElement(celula, _q("v"))
+    filho.text = str(int(valor))
+
+
+def _achar_celula(linha, coluna):
+    for celula in linha.findall(_q("c")):
+        if _coluna_numero(celula.get("r", "")) == coluna:
+            return celula
+    celula = ET.Element(_q("c"), {"r": _numero_coluna(coluna) + str(linha.get("r"))})
+    linha.append(celula)
+    return celula
+
+
+def _numero_coluna(numero):
+    letras = ""
+    while numero:
+        numero, resto = divmod(numero - 1, 26)
+        letras = chr(65 + resto) + letras
+    return letras
+
+
+def _data_valor(valor):
+    if isinstance(valor, datetime):
+        return valor
+    if isinstance(valor, date):
+        return datetime(valor.year, valor.month, valor.day)
+    if isinstance(valor, str):
+        texto = valor.strip()
+        for formato in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y",
+                        "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(texto, formato)
+            except ValueError:
+                pass
+    return None
+
+
+def _categoria(linha):
+    """Retorna a categoria lógica da linha de atendimento ou ``None``."""
+    campos = linha.campos or {}
+    motivo = normalizar(campos.get("motivo"))
+    especialidade = _especialidade_frequencia(campos.get("especialidade"))
+    aba = normalizar(linha.aba_origem)
+
+    if motivo in {"cancelamento", "chat sem interacao"}:
+        return None
+    if "orcament" in motivo:
+        return "__orcamento__"
+    if motivo in {"consulta anual medicfacil"}:
+        return "consulta anual"
+    if motivo in {"checkup", "check up", "check-up"}:
+        return "check-up"
+    if motivo == "assistencia pet":
+        return "assistencia pet"
+    if motivo in {"orientacao de triagem", "triagem", "orientacao saude"}:
+        return "__triagem__"
+    if motivo in {"consulta", "exame", "consulta telesaude"}:
+        if _eh_triagem(especialidade):
+            return "__triagem__"
+        return (especialidade if especialidade in _ESPECIALIDADES_FREQUENCIA
+                else "__demais__")
+
+    categorias = {
+        "cancelamento": "cancelamento",
+        "duvidas e informacoes": "duvidas e informacoes",
+        "desconto em medicamento": "descontos em medicamentos",
+        "descontos em medicamentos": "descontos em medicamentos",
+        "informacao sobre agendamento": "informacao sobre agendamento",
+        "check up": "check-up",
+        "reclamacao": "reclamacao",
+        "reset de senha": "reset de senha app/portal",
+        "reset de senha app/portal": "reset de senha app/portal",
+        "inclusao de dependente": "inclusao de dependentes",
+        "inclusao de dependentes": "inclusao de dependentes",
+        "subsidio em medicamentos": "subsidio em medicamentos",
+    }
+    if motivo in categorias:
+        return categorias[motivo]
+    if aba == "acionamentos":
+        return "__duvidas_fallback__"
+    return motivo or "__demais__"
+
+
+def _especialidade_frequencia(valor):
+    chave = normalizar(valor)
+    if chave in {
+        "analises clinica ( hemograma completo, urina e outros)",
+        "analises clinicas ( hemograma completo, urina e outros)",
+    }:
+        return "exame de analises clinicas"
+    return chave
+
+
+def _eh_triagem(valor):
+    return normalizar(valor) in {"triagem", "orientacao de triagem", "orientacao saude"}
+
+
+def _categoria_linha(rotulo):
+    chave = normalizar(rotulo)
+    if not chave:
+        return None
+    if chave in {"demais agendamentos", "demais agendamento"}:
+        return "__demais__"
+    if chave in {"orcamentos", "orcamento de consulta/exame", "orcamento de consulta/examaes",
+                 "orcamento consulta e exame"}:
+        return "__orcamento__"
+    if chave == "consulta anual":
+        return "consulta anual"
+    if chave == "assistencia pet":
+        return "assistencia pet"
+    if "tele psicologia" in chave or "psicologia online" in chave:
+        return "__tele_psicologia__"
+    if chave in {"triagem", "orientacao de triagem", "orientacao saude"}:
+        return "__triagem__"
+    if "orientacao saude" in chave and "triagem" in chave:
+        return "__triagem__"
+    if "teleconsulta" in chave or "consultas online" in chave or "consulta online" in chave:
+        return "__teleconsultas__"
+    aliases = {
+        "desconto em medicamento": "descontos em medicamentos",
+        "descontos em medicamentos": "descontos em medicamentos",
+        "check up": "check-up",
+        "checkup": "check-up",
+        "inclusao de dependente": "inclusao de dependentes",
+        "consulta anual medicfacil": "consulta anual",
+    }
+    return aliases.get(chave, chave)
+
+
+def _arquivo_frequencia(abas, preferir_ubs=False):
+    desejada = "% frequencia de uso - ubs" if preferir_ubs else None
+    candidatos = []
+    for chave, valor in abas.items():
+        nome, caminho = valor
+        normalizado = normalizar(nome)
+        if normalizado in {normalizar(a) for a in _FREQUENCIA_ALIASES}:
+            candidatos.append((normalizado, nome, caminho))
+    if desejada:
+        for item in candidatos:
+            if item[0] == desejada:
+                return item[1], item[2]
+        return None
+    for item in candidatos:
+        if item[0] != normalizar("% Frequencia de Uso - UBS"):
+            return item[1], item[2]
+    return None
+
+
+def _contagens(resultado):
+    linhas = list(resultado.atendimentos) + list(resultado.online)
+    datas = [_data_valor((linha.campos or {}).get("data")) for linha in linhas]
+    anos = [d.year for d in datas if d is not None]
+    if not anos:
+        return {}, None, set()
+    ano = max(anos)
+    contagens = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    meses = set()
+    for linha, data in zip(linhas, datas):
+        if data is None or data.year != ano:
+            continue
+        contrato = linha.contrato_chave
+        bucket = "ubs" if contrato == normalizar("UBS DIGITAL SÃO CAETANO DO SUL") else "padrao"
+        if linha in resultado.online:
+            especialidade = normalizar((linha.campos or {}).get("especialidade"))
+            categoria = ("__tele_psicologia__" if especialidade == "psicologia"
+                         else "__teleconsultas__")
+        else:
+            categoria = _categoria(linha)
+        if categoria is None:
+            continue
+        if categoria == "__duvidas_fallback__":
+            categoria = "duvidas e informacoes"
+        contagens[bucket][data.month][categoria] += 1
+        meses.add(data.month)
+    return contagens, ano, meses
+
+
+def _localizar_estrutura(raiz, compartilhadas):
+    linhas = _linhas(raiz, compartilhadas)
+    cabecalho = None
+    quantidades = {}
+    for numero, valores, _ in linhas:
+        encontrados = {col: texto for col, texto in valores.items()
+                       if normalizar(texto).startswith("quantidade")}
+        if len(encontrados) >= 2:
+            cabecalho = numero
+            quantidades = encontrados
+            break
+    if cabecalho is None:
+        return None
+    meses = {}
+    for numero, valores, _ in linhas:
+        if numero >= cabecalho:
+            break
+        for col, texto in valores.items():
+            mes = _MONTHS.get(normalizar(texto))
+            if mes:
+                meses[col] = mes
+    quantidade_mes = {}
+    for col in quantidades:
+        anteriores = [c for c in meses if c <= col]
+        if anteriores:
+            quantidade_mes[col] = meses[max(anteriores)]
+    linha_rotulo = None
+    for numero, valores, _ in linhas:
+        if numero != cabecalho:
+            continue
+        for col, texto in valores.items():
+            if normalizar(texto) in {"solicitacao", "solicitacao"}:
+                linha_rotulo = col
+                break
+    if linha_rotulo is None:
+        linha_rotulo = 3
+    por_categoria = {}
+    for numero, valores, linha in linhas:
+        if numero <= cabecalho:
+            continue
+        rotulo = valores.get(linha_rotulo, "")
+        categoria = _categoria_linha(rotulo)
+        if categoria:
+            por_categoria.setdefault(categoria, (numero, linha))
+    return linhas, quantidade_mes, por_categoria
+
+
+def _atualizar_aba(zipfile, caminho, contagens, meses):
+    original = zipfile.read(caminho)
+    raiz = ET.fromstring(original)
+    compartilhadas = _compartilhadas(zipfile)
+    estrutura = _localizar_estrutura(raiz, compartilhadas)
+    if estrutura is None:
+        return None, ""
+    linhas, quantidade_mes, por_categoria = estrutura
+    linhas_por_numero = {numero: linha for numero, _valores, linha in linhas}
+    for coluna, mes in quantidade_mes.items():
+        if mes not in meses:
+            continue
+        linha_mes = linhas_por_numero
+        for categoria, (numero, linha) in por_categoria.items():
+            celula = _achar_celula(linha, coluna)
+            valor = contagens.get(mes, {}).get(categoria, 0)
+            if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
+                valor += contagens.get(mes, {}).get("__tele_psicologia__", 0)
+            if valor:
+                _definir_numero(celula, valor)
+            else:
+                _definir_vazio(celula)
+    # O 77 Med declara namespaces adicionais usados por mc:Ignorable mesmo
+    # quando não aparecem em tags editadas. Reutilizar o serializador do
+    # gravador mantém essas declarações e evita XML inválido no Excel.
+    from gravacao import _xml_serializar
+    return _xml_serializar(raiz, original), caminho
+
+
+def atualizar_frequencias(zipfile, abas, resultado):
+    """Atualiza frequência e devolve ``(substituicoes, resumo)``."""
+    contagens, ano, meses = _contagens(resultado)
+    if ano is None:
+        return {}, {"ano": None, "meses": (), "abas": ()}
+    substituicoes = {}
+    atualizadas = []
+    for bucket in ("padrao", "ubs"):
+        if not contagens.get(bucket):
+            continue
+        escolhido = _arquivo_frequencia(abas, preferir_ubs=bucket == "ubs")
+        if escolhido is None:
+            continue
+        nome, caminho = escolhido
+        xml, _ = _atualizar_aba(zipfile, caminho, contagens[bucket], meses)
+        if xml is not None:
+            substituicoes[caminho] = xml
+            atualizadas.append(nome)
+    return substituicoes, {"ano": ano, "meses": tuple(sorted(meses)), "abas": tuple(atualizadas)}
+
+
+__all__ = ["atualizar_frequencias"]
