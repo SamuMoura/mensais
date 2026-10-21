@@ -100,3 +100,34 @@ Os resultados medidos desta etapa e as limitações ainda não tratadas estão e
 | `filtro.py`, `regras.py` | Seleção segura de clientes e regras de classificação |
 | `processamento.py` | Simulação, conversões, resumo, pendências e avisos |
 | `gravacao.py` | Gravação XML preservadora de cópia `.xlsx` |
+
+## Compilação no GitHub Actions
+
+O repositório já inclui o workflow `.github/workflows/build-windows.yml`. Ele verifica a sintaxe e os imports principais, compila um executável Windows sem console usando PyInstaller e publica o arquivo `AutomacaoRelatorios-windows.zip` como artefato da execução.
+
+Para gerar uma compilação:
+
+1. Faça push para a branch `main` ou abra um Pull Request.
+2. No GitHub, abra **Actions → Build Windows → Run workflow** para iniciar manualmente, se necessário.
+3. Ao final, baixe o artefato **AutomacaoRelatorios-windows**.
+4. Em pushes de tags no formato `v*` — por exemplo, `v1.0.0` — o workflow também cria uma GitHub Release e anexa o ZIP automaticamente.
+
+O pacote contém `AutomacaoRelatorios.exe` e `README.md`.
+
+O aplicativo é compilado para Windows com Python 3.12. O Tkinter já faz parte da distribuição oficial do Python para Windows e não precisa ser instalado separadamente.
+
+## Logo RMS
+
+O logo da empresa está disponível em `RMS-logo.svg` e em `RMS-logo.png`. A versão PNG é incluída no executável pelo arquivo `AutomacaoRelatorios.spec` e utilizada na barra lateral, no cabeçalho principal e como ícone da janela. O código resolve o recurso tanto no ambiente de desenvolvimento quanto dentro do bundle do PyInstaller.
+
+## Compilação local no Windows
+
+```powershell
+python -m venv .venv
+.venv\\Scripts\\Activate.ps1
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+python -m PyInstaller --noconfirm --clean AutomacaoRelatorios.spec
+```
+
+O executável será criado em `dist\\AutomacaoRelatorios.exe`.

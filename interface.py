@@ -1,6 +1,7 @@
 """Interface gráfica (Tkinter). Contém apenas a camada visual: toda a lógica
 está em validacao.py / processamento.py / regras.py."""
 import queue
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -72,6 +73,12 @@ def _milhar(n):
 
 def _abreviar(texto, limite=26):
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+
+def _recurso(nome):
+    """Localiza recursos tanto no código-fonte quanto no bundle do PyInstaller."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / nome
 
 
 # ------------------------------------------------------------ desenho de ícones
@@ -327,11 +334,18 @@ class App(ttk.Frame):
 
         logo = tk.Frame(lateral, bg=LATERAL)
         logo.pack(fill="x", padx=20, pady=(22, 26))
-        c = tk.Canvas(logo, width=44, height=44, bg=LATERAL, highlightthickness=0)
-        for i, alto in enumerate((14, 22, 30, 38)):
-            c.create_rectangle(4 + i * 10, 40 - alto, 10 + i * 10, 40, fill=BRANCO, outline=BRANCO)
-        c.create_line(2, 41, 44, 41, fill=BRANCO, width=2)
-        c.pack(side="left")
+        try:
+            self._logo_lateral = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
+            self._logo_lateral = self._logo_lateral.subsample(4, 4)
+            tk.Label(logo, image=self._logo_lateral, bg=LATERAL).pack(side="left")
+        except tk.TclError:
+            # Fallback para executar a aplicação sem os arquivos de recursos.
+            c = tk.Canvas(logo, width=44, height=44, bg=LATERAL, highlightthickness=0)
+            for i, alto in enumerate((14, 22, 30, 38)):
+                c.create_rectangle(4 + i * 10, 40 - alto, 10 + i * 10, 40,
+                                   fill=BRANCO, outline=BRANCO)
+            c.create_line(2, 41, 44, 41, fill=BRANCO, width=2)
+            c.pack(side="left")
         tk.Label(logo, text="Automação\nde Relatórios", bg=LATERAL, fg=BRANCO, justify="left",
                  font=(FONTE, 12, "bold")).pack(side="left", padx=(10, 0))
 
@@ -360,10 +374,15 @@ class App(ttk.Frame):
     def _montar_cabecalho(self, pagina):
         cab = tk.Frame(pagina, bg=FUNDO)
         cab.grid(row=0, column=0, columnspan=2, sticky="ew")
-        c = tk.Canvas(cab, width=58, height=58, bg=FUNDO, highlightthickness=0)
-        _retangulo_arredondado(c, 1, 1, 57, 57, 12, fill=ROSA, outline=ROSA)
-        _desenhar_documento(c, 16, 12, VINHO, ROSA, w=26, h=34)
-        c.pack(side="left")
+        try:
+            self._logo_cabecalho = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
+            self._logo_cabecalho = self._logo_cabecalho.subsample(3, 3)
+            tk.Label(cab, image=self._logo_cabecalho, bg=FUNDO).pack(side="left")
+        except tk.TclError:
+            c = tk.Canvas(cab, width=58, height=58, bg=FUNDO, highlightthickness=0)
+            _retangulo_arredondado(c, 1, 1, 57, 57, 12, fill=ROSA, outline=ROSA)
+            _desenhar_documento(c, 16, 12, VINHO, ROSA, w=26, h=34)
+            c.pack(side="left")
         textos = tk.Frame(cab, bg=FUNDO)
         textos.pack(side="left", padx=(16, 0))
         tk.Label(textos, text="Automação de Relatórios", bg=FUNDO, fg=TEXTO,
@@ -994,5 +1013,10 @@ def iniciar():
     raiz.title(TITULO)
     raiz.geometry("1320x900")
     raiz.minsize(1040, 640)
+    try:
+        raiz._rms_icon = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
+        raiz.iconphoto(True, raiz._rms_icon)
+    except tk.TclError:
+        pass
     App(raiz)
     raiz.mainloop()
