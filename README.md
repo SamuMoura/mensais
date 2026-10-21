@@ -6,25 +6,15 @@ Aplicação local para catalogar clientes de `ACIONAMENTOS`, validar relatórios
 
 A leitura/simulação usa pandas com o engine Calamine e aceita arquivos de origem e relatórios `.xlsx`, `.xlsm` e `.xlsb`. Os quatro modelos preservam seus próprios layouts e são reconhecidos por títulos de abas e cabeçalhos, sem assumir uma ordem fixa de colunas:
 
-- 77 Med;
-- Benemed;
-- MedicFacil;
-- Supermercado Lopes.
-
 A gravação é em `.xlsx` e já abrange os quatro layouts, usando os cabeçalhos efetivamente encontrados. Modelos `.xlsb` (como MedicFacil e Supermercado Lopes) podem ser lidos e gravados quando o LibreOffice está instalado: durante a gravação, o aplicativo converte o modelo apenas para uma cópia temporária `.xlsx` e preserva o arquivo original. Sem LibreOffice, salve manualmente o modelo como `.xlsx` antes de gravar. A origem `ACIONAMENTOS` ainda pode ser `.xlsb`.
 
 A aplicação não grava diretamente em `.xlsb` e não depende de Excel COM/`pywin32`. Se precisar de um `.xlsb` final, converta manualmente a cópia `.xlsx` gerada pelo programa no Excel. Os arquivos de entrada nunca são alterados.
 
 ## Mapeamentos implementados
 
-- Cabeçalhos opcionais são localizados por nome; a ordem das colunas pode variar. Campos que não existem no layout simplesmente não são gravados.
-- **77 Med:** preenche `Contrato` e `Canal` nas abas em que essas colunas existem; `Valor RMS` recebe `Valor Rede Mais`.
-- **Benemed:** preserva `Tipo Usuário`/`Benemed` e `Protocolo` em `Contatos Ativos` quando a coluna está disponível.
-- **MedicFacil:** `Protocolo` é importado quando a origem o fornece. `Observações` recebe `Submotivo Solicitação` somente para `DÚVIDAS E INFORMAÇÕES`; nos demais motivos fica vazia.
-- **Supermercado Lopes:** `Sub-Motivo Dúvidas e Informações` recebe `Submotivo Solicitação` somente para `DÚVIDAS E INFORMAÇÕES`. Os campos `Confirmado` usam prestador/local/data e valores correspondentes da origem. Campos de valor PNE sem origem equivalente e `Data Adesão` permanecem vazios.
-- **Todos:** registros de cancelamento permanecem como pendências e não são gravados automaticamente. A origem `CONTATO ATIVO E COBRANÇA` só alimenta Contatos Ativos quando `Tipo Solicitação` normalizada é exatamente `CONTATO ATIVO`.
+- Cabeçalhos opcionais são localizados por nome; a ordem das colunas pode variar. Campos que não existem no layout não são gravados.
 
-As regras detalhadas e as decisões do usuário estão em [MAPEAMENTO_DIVERGENCIAS.md](MAPEAMENTO_DIVERGENCIAS.md) e na [matriz editável](Matriz_Regras_Mapeamento.xlsx). A matriz contém apenas cabeçalhos e regras, sem registros de clientes.
+- **Todos:** registros de cancelamento permanecem como pendências e não são gravados automaticamente. A origem `CONTATO ATIVO E COBRANÇA` só alimenta Contatos Ativos quando `Tipo Solicitação` normalizada é exatamente `CONTATO ATIVO`.
 
 ## Requisitos e instalação
 
@@ -36,7 +26,7 @@ As regras detalhadas e as decisões do usuário estão em [MAPEAMENTO_DIVERGENCI
 python -m pip install -r requirements.txt
 ```
 
-`requirements.txt` inclui `openpyxl`, `pandas`, `python-calamine` e NumPy. Calamine lê os valores das planilhas; na validação XLSX, a descoberta de tabelas e fórmulas é feita por leitura incremental do XML, sem carregar a pasta inteira nem percorrer a cauda de formatação residual. A gravação continua alterando somente os XMLs das abas/tabelas de destino para preservar componentes não suportados por outras bibliotecas.
+`requirements.txt` inclui `openpyxl`, `pandas`, `python-calamine` e `numpy`. Calamine lê os valores das planilhas; na validação XLSX, a descoberta de tabelas e fórmulas é feita por leitura incremental do XML, sem carregar a pasta inteira nem percorrer a cauda de formatação residual. A gravação continua alterando somente os XMLs das abas/tabelas de destino para preservar componentes não suportados por outras bibliotecas.
 
 ## Interface gráfica
 
@@ -45,7 +35,7 @@ python main.py
 ```
 
 1. Selecione o relatório-modelo e o arquivo `ACIONAMENTOS`. Ambos podem ser `.xlsx`, `.xlsm` ou `.xlsb` para leitura/simulação.
-2. Carregue a lista de clientes e selecione o cliente. Para E+ Saúde, selecione também o grupo de contratos.
+2. Carregue a lista de clientes e selecione o cliente. Para E+ Saúde e Cardif, selecione também o grupo de contratos.
 3. Use **Validar arquivos** e **Simular importação**. Revise o resumo, as prévias e as pendências.
 4. Para gravar, informe um caminho `.xlsx` e use **Gravar nova cópia**. Se o modelo estiver em `.xlsb`, o aplicativo usará uma cópia temporária quando o LibreOffice estiver disponível; caso contrário, salve uma cópia `.xlsx` manualmente.
 
@@ -85,8 +75,6 @@ Além da suíte, cópias temporárias dos quatro modelos reais foram exercitadas
 
 A interface mantém o resultado da validação para a simulação seguinte. A validação é reaproveitada somente enquanto o conteúdo dos dois arquivos de entrada permanece idêntico (fingerprints SHA-256) e a simulação corresponde ao mesmo cliente/grupo. Alterar uma entrada invalida validação e simulação; alterar apenas o cliente invalida a simulação; alterar o caminho de saída não invalida nenhuma delas. Se arquivos ou seleção mudarem enquanto uma simulação assíncrona estiver em andamento, o resultado será descartado.
 
-Os resultados medidos desta etapa e as limitações ainda não tratadas estão em [RESULTADOS_OTIMIZACAO_ETAPA_1.md](RESULTADOS_OTIMIZACAO_ETAPA_1.md). A gravação continua usando o writer XML existente; a otimização de memória da escrita é uma etapa posterior e ainda não foi medida nos relatórios grandes.
-
 ## Módulos principais
 
 | Arquivo | Responsabilidade |
@@ -115,10 +103,6 @@ Para gerar uma compilação:
 O pacote contém `AutomacaoRelatorios.exe` e `README.md`.
 
 O aplicativo é compilado para Windows com Python 3.12. O Tkinter já faz parte da distribuição oficial do Python para Windows e não precisa ser instalado separadamente.
-
-## Logo RMS
-
-O logo da empresa está disponível em `RMS-logo.svg` e em `RMS-logo.png`. A versão PNG é incluída no executável pelo arquivo `AutomacaoRelatorios.spec` e utilizada na barra lateral, no cabeçalho principal e como ícone da janela. O código resolve o recurso tanto no ambiente de desenvolvimento quanto dentro do bundle do PyInstaller.
 
 ## Compilação local no Windows
 
