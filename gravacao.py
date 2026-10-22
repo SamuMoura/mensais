@@ -250,7 +250,7 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
 
     if campo == "cpf":
         valor, _ = converter_cpf(valor)
-    elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne"}:
+    elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne", "data_adesao"}:
         valor, aviso = converter_data(valor)
         if aviso:
             resultado.avisos.append(Ocorrencia(registro.aba_origem, registro.linha_origem, aviso))
@@ -438,18 +438,62 @@ def _atualizar_planilha_em_fluxo(zipfile, caminho, info, registros, destino, epo
     if fechamento is None:
         raise ValueError(f"A aba XML '{info.aba}' não contém sheetData.")
 
+    def abertura_linha(xml, posicao, limite):
+        """Localiza a próxima tag row com bytes.find; evita regex sobre cada XML inteiro."""
+        while True:
+            inicio = xml.find(b"<row", posicao, limite)
+            if inicio < 0:
+                return None
+            depois_nome = inicio + 4
+            if depois_nome < limite and xml[depois_nome] not in b" />\t\r\n":
+                posicao = depois_nome
+                continue
+            fim_abertura = xml.find(b">", depois_nome, limite)
+            if fim_abertura < 0:
+                return None
+            tag = xml[inicio:fim_abertura + 1]
+            numero = re.search(rb"\br=[\"'](\d+)[\"']", tag)
+            if numero is None:
+                posicao = fim_abertura + 1
+                continue
+            vazia = tag[:-1].rstrip().endswith(b"/")
+            return inicio, fim_abertura + 1, int(numero.group(1)), vazia
+
+    def fim_linha(xml, abertura_fim, limite):
+        inicio_fechamento = xml.find(b"</row", abertura_fim, limite)
+        if inicio_fechamento < 0:
+            return None
+        fim_fechamento = xml.find(b">", inicio_fechamento, limite)
+        return fim_fechamento + 1 if fim_fechamento >= 0 else None
+
     primeira = info.primeira_linha_livre
     modelo_raw = None
     ultimo_anterior = -1
-    # Procura apenas o molde necessário; não guarda a lista de linhas da aba.
-    for correspondencia in re.finditer(rb"<row\b[^>]*\br=[\"'](\d+)[\"'][^>]*>.*?</row\s*>",
-                                       original_xml, flags=re.DOTALL):
-        numero = int(correspondencia.group(1))
+    # Procura apenas o molde necessário. Uma regex lazy por linha foi muito
+    # custosa em abas de centenas de MB; bytes.find percorre tags em C e só
+    # decodifica o atributo r da abertura pequena de cada linha.
+    inicio_sheet_data = original_xml.find(b"<sheetData")
+    fim_abertura_sheet_data = original_xml.find(b">", inicio_sheet_data)
+    posicao = fim_abertura_sheet_data + 1
+    while posicao > 0:
+        linha = abertura_linha(original_xml, posicao, fechamento.start())
+        if linha is None:
+            break
+        inicio, abertura_fim, numero, vazia = linha
         if numero < primeira and numero > ultimo_anterior:
-            ultimo_anterior = numero
-            modelo_raw = correspondencia.group(0)
+            if not vazia:
+                fim = fim_linha(original_xml, abertura_fim, fechamento.start())
+                if fim is None:
+                    break
+                ultimo_anterior = numero
+                modelo_raw = original_xml[inicio:fim]
+                posicao = fim
+            else:
+                posicao = abertura_fim
+            continue
         if numero >= primeira:
             break
+        posicao = abertura_fim
     # Linhas de arquivos convertidos frequentemente usam atributos como
     # ``x14ac:dyDescent``. Esses namespaces são declarados na raiz da worksheet,
     # não na própria linha; portanto, a linha não pode ser parseada isoladamente.
@@ -499,23 +543,34 @@ def _atualizar_planilha_em_fluxo(zipfile, caminho, info, registros, destino, epo
     antes = original_xml[:fechamento.start()]
     depois = original_xml[fechamento.start():]
     # Modelos convertidos de XLSB costumam conter uma cauda extensa de linhas
-    # vazias apenas com formatação. Se a linha de destino já existir, substitua-a;
-    # anexar outra linha com o mesmo r=... faz o Excel reparar/remover células.
-    padrao_linha = re.compile(
-        rb"<row\b(?P<atributos>[^>]*)\br=[\"'](?P<numero>\d+)[\"'][^>]*>.*?</row\s*>",
-        flags=re.DOTALL,
-    )
+    # vazias apenas com formatação. Substitui as linhas necessárias com busca
+    # por bytes, parando assim que todas foram encontradas; não varre com uma
+    # regex lazy cada conteúdo de célula da aba inteira.
     substituidas = set()
-
-    def substituir_linha(match):
-        numero = int(match.group("numero"))
+    partes = bytearray()
+    cursor = 0
+    posicao = 0
+    while True:
+        linha = abertura_linha(antes, posicao, len(antes))
+        if linha is None:
+            break
+        inicio, abertura_fim, numero, vazia = linha
         nova = linhas_novas.get(numero)
         if nova is None:
-            return match.group(0)
+            posicao = abertura_fim
+            continue
+        fim = abertura_fim if vazia else fim_linha(antes, abertura_fim, len(antes))
+        if fim is None:
+            raise ValueError(f"A linha {numero} da aba XML '{info.aba}' está incompleta.")
+        partes.extend(antes[cursor:inicio])
+        partes.extend(nova)
+        cursor = fim
+        posicao = fim
         substituidas.add(numero)
-        return nova
-
-    antes = padrao_linha.sub(substituir_linha, antes)
+        if len(substituidas) == len(linhas_novas):
+            break
+    partes.extend(antes[cursor:])
+    antes = bytes(partes)
     faltantes = [linhas_novas[n] for n in sorted(linhas_novas) if n not in substituidas]
     dimension = re.search(rb"(<dimension\b[^>]*\bref=[\"'][^\"']*[\"'])", antes)
     ultimo_novo = primeira + len(registros) - 1 if registros else primeira - 1
@@ -582,7 +637,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
     validacao.levantar_se_erro()
     if not validacao.gravacao_suportada:
         raise ErroValidacao(validacao.avisos or [
-            "A gravação exige um relatório de entrada .xlsx compatível com os quatro layouts reconhecidos."
+            "A gravação exige um relatório de entrada .xlsx compatível com os layouts reconhecidos."
         ])
 
     diretorio_conversao = None
@@ -593,7 +648,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
             relatorio_gravacao = converter_xlsb_para_xlsx(
                 relatorio, diretorio_conversao.name)
             validacao_gravacao = validar(
-                str(relatorio_gravacao), str(origem), None, somente_leitura=False)
+                str(relatorio_gravacao), str(origem), None, somente_leitura=True)
             validacao_gravacao.levantar_se_erro()
             resultado.validacao = validacao_gravacao
             validacao = validacao_gravacao
@@ -616,7 +671,12 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
             ):
                 if not registros:
                     continue
-                info = validacao.destinos[chave]
+                info = validacao.destinos.get(chave)
+                if info is None:
+                    raise ErroValidacao([
+                        f"Há {len(registros)} registro(s) para '{chave}', mas o relatório não "
+                        "possui aba de destino. Nenhum arquivo foi gravado."
+                    ])
                 correspondencia = abas.get(normalizar(info.aba))
                 if correspondencia is None:
                     raise ValueError(f"Não foi possível localizar a aba XML '{info.aba}'.")
@@ -641,6 +701,21 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                 origem_zip, abas, resultado)
             substituicoes.update(frequencia_xml)
             resultado.frequencia = frequencia_resumo
+            rotulos_frequencia = {
+                "estorno": "Estorno",
+                "__teleconsultas__": "Teleconsultas",
+                "__tele_psicologia__": "Tele Psicologia",
+                "__triagem__": "Triagem",
+                "__demais__": "Demais agendamentos",
+                "__orcamento__": "Orçamentos",
+            }
+            for categoria, quantidade in frequencia_resumo.get("categorias_sem_linha", {}).items():
+                rotulo = rotulos_frequencia.get(categoria, categoria.replace("_", " ").title())
+                resultado.avisos.append(Ocorrencia(
+                    "(frequência)", 0,
+                    f"O modelo não possui linha para '{rotulo}'; "
+                    f"{quantidade} ocorrência(s) não foram contabilizadas na frequência."
+                ))
             if frequencia_xml and "xl/calcChain.xml" in origem_zip.namelist():
                 # As células de quantidade podem deixar de ser fórmulas. O
                 # calcChain original passa então a apontar para fórmulas que

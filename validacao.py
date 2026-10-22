@@ -342,6 +342,14 @@ def _localizar_cabecalho_dataframe(dataframe, chave, tabelas, *, somente_leitura
     return "", None, {}, melhor[3], ""
 
 
+def _online_opcional_para_modelo(caminho, titulos=()):
+    """O Topmed não tem aba Online porque usa serviço próprio de telemedicina."""
+    if "topmed" in normalizar(Path(caminho).stem):
+        return True
+    nomes = {normalizar(titulo) for titulo in titulos}
+    return {"detalhado geral", "agendamentos e orcamentos"} <= nomes
+
+
 def _validar_relatorio_xlsx(caminho, v, *, somente_leitura=True):
     """Valida XLSX/XLSM sem materializar células de formatação residual.
 
@@ -374,10 +382,16 @@ def _validar_relatorio_xlsx(caminho, v, *, somente_leitura=True):
                 correspondencias = [titulo for titulo in titulos
                                     if normalizar(titulo) == normalizar(nome_aba)]
             if not correspondencias:
-                if chave == "CONTATOS_ATIVOS" and somente_leitura:
+                if chave == "CONTATOS_ATIVOS":
                     v.avisos.append(
                         "Relatório: a aba 'Contatos Ativos' não foi encontrada; "
-                        "este fluxo será ignorado para este modelo."
+                        "a simulação verificará se há registros que dependam desse destino."
+                    )
+                    continue
+                if chave == "ONLINE" and _online_opcional_para_modelo(caminho, titulos):
+                    v.avisos.append(
+                        "Relatório Topmed: a aba de Consultas Online não se aplica ao modelo "
+                        "de telemedicina próprio; a simulação bloqueará se encontrar registros Online."
                     )
                     continue
                 if somente_leitura:
@@ -485,7 +499,13 @@ def validar_relatorio_leitura(caminho, v: Validacao):
                 if chave == "CONTATOS_ATIVOS":
                     v.avisos.append(
                         "Relatório: a aba 'Contatos Ativos' não foi encontrada; "
-                        "este fluxo será ignorado para este modelo."
+                        "a simulação verificará se há registros que dependam desse destino."
+                    )
+                    continue
+                if chave == "ONLINE" and _online_opcional_para_modelo(caminho, titulos):
+                    v.avisos.append(
+                        "Relatório Topmed: a aba de Consultas Online não se aplica ao modelo "
+                        "de telemedicina próprio; a simulação bloqueará se encontrar registros Online."
                     )
                     continue
                 aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])

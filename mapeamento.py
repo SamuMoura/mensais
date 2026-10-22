@@ -43,7 +43,7 @@ DESTINOS = {
 }
 
 # -------------------------------------------------- aliases de destino e origem
-# Aliases dos títulos de destino encontrados nos quatro modelos fornecidos.
+# Aliases dos títulos de destino encontrados nos modelos fornecidos.
 ALIAS_ABA_DESTINO = {
     "ATENDIMENTOS": (ABA_ATENDIMENTOS, "Detalhado", "Detalhado Geral"),
     "ONLINE": (ABA_ONLINE, "Consultas online", "Teleconsultas", "Teleconsulta"),
@@ -131,6 +131,10 @@ CAMPOS_ORIGEM = {
     "protocolo": ["protocolo"],
     "comentarios": ["comentario", "comentarios"],
     "cancelamento_motivo": ["cancelamento motivo"],
+    "cpf_titular": ["cpf titular"],
+    "sexo": ["sexo"],
+    "data_nascimento": ["data nascimento"],
+    "cod_externo": ["cod externo", "codigo externo"],
     "prestador_confirmado": ["prestador - (confirmado)"],
     "cidade_estado_confirmado": ["cidade estado - (confirmado)"],
     "data_confirmada": ["data - (confirmada)"],
@@ -138,6 +142,9 @@ CAMPOS_ORIGEM = {
     "cidade_estado_pne": ["cidade estado - (pne)"],
     "data_hora_pne": ["data hora - (pne)"],
     "data_adesao": ["data adesao"],
+    "id_cliente_contrato": ["id cliente contrato"],
+    "id_contrato_plano": ["id contrato plano"],
+    "codigo_plano": ["codigo plano", "codigo do plano"],
     # Filtro por cliente: 'Cliente'/'Cliente Contrato' (ACIONAMENTOS, AGENDAMENTOS,
     # CONTATO ATIVO) ou 'CLIENTE'/'CONTRATO' (TELESSAÚDE).
     "cliente": ["cliente"],
@@ -159,13 +166,17 @@ OBRIGATORIOS = {
 }
 OPCIONAIS = {
     "acionamentos": ["protocolo", "status", "cancelamento_motivo",
+                     "cpf_titular", "sexo", "data_nascimento", "cod_externo",
+                     "id_cliente_contrato", "id_contrato_plano", "codigo_plano",
                      "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
                      "prestador_pne", "cidade_estado_pne", "data_hora_pne", "data_adesao"],
-    "agendamentos": ["protocolo", "status", "cancelamento_motivo",
+    "agendamentos": ["protocolo", "status", "cancelamento_motivo", "comentarios",
+                     "cpf_titular", "sexo", "data_nascimento", "cod_externo",
+                     "id_cliente_contrato", "id_contrato_plano", "codigo_plano",
                      "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
                      "prestador_pne", "cidade_estado_pne", "data_hora_pne", "data_adesao"],
     "telessaude": ["submotivo"],
-    "contato ativo e cobranca": [],
+    "contato ativo e cobranca": ["id_cliente_contrato", "id_contrato_plano", "codigo_plano"],
 }
 
 # --------------------------------------------------------- mapeamento direto
@@ -182,6 +193,7 @@ MAPA_ATENDIMENTOS = [
     ("Cidade", "cidade"),
     ("UF", "uf"),
     ("Motivo do contato", "motivo"),
+    ("Protocolo", "protocolo"),
 ]
 # Confirmado pelo usuário: Benemed = Titular/Dependente; Observação = situação.
 MAPA_ONLINE = [
@@ -228,14 +240,18 @@ MAPA_CONTATOS_ATIVOS = [
 _MAPA_CABECALHOS_GRAVACAO = {
     "ATENDIMENTOS": {
         "Data": "data", "Data Criação": "data",
-        "Canal de Contato": "canal", "Canal": "canal",
+        "Canal de Contato": "canal", "Canal": "canal", "Canal Contato": "canal",
         "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
         "Nome": "nome", "CPF": "cpf", "Tipo Usuário": "tipo_usuario",
+        "Protocolo": "protocolo", "Protocolos": "protocolo",
         "Cidade": "cidade", "UF": "uf", "Motivo do contato": "motivo",
         "Tipo Solicitação": "motivo", "Comentários": "comentario_calculado",
+        "Comentários/Especialidade": "comentario_calculado",
+        "Data de Adesão": "data_adesao", "Cód Externo": "cod_externo",
         "Observações": "observacoes_medicfacil", "Especialidade": "especialidade",
-        "Especialidades": "especialidade", "Protocolo": "protocolo",
+        "Especialidades": "especialidade",
         "Sub-Motivo Dúvidas e Informações": "submotivo_duvidas",
+        "Sub- Motivo": "submotivo_duvidas",
     },
     "ONLINE": {
         "Data da consulta": "data", "Data": "data", "Data Agendada": "data",
@@ -244,17 +260,20 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Nome": "nome", "CPF": "cpf",
         "Benemed": "tipo_usuario", "Tipo Usuário": "tipo_usuario",
         "Especialidade": "especialidade", "Especialidades": "especialidade",
-        "Observação": "status", "Observações": "status",
+        "Observação": "status", "Observações": "status", "Situação": "status",
     },
     "AGENDAMENTO": {
         "Protocolo": "protocolo", "Data": "data", "Data Criação": "data",
         "Canal de Contato": "canal", "Canal Contato": "canal",
         "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
+        "Cliente": "cliente", "Cliente Contrato": "contrato",
         "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
         "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
+        "Comentário": "comentarios", "Comentários": "comentarios",
         "Especialidades": "especialidade", "Especialidade": "especialidade",
         "Data de Resposta": "data_resposta", "Data envio ao cliente": "data_resposta",
         "Tempo de Resposta (Dias Úteis)": "tempo_resposta", "SLA retorno em dias úteis": "tempo_resposta",
+        "SLA retorno em dia uteis": "tempo_resposta",
         "Valor Particular": "valor_particular", "Valor Particular - (Confirmado)": "valor_particular",
         "Valor E+": "valor_rede_mais", "Valor RMS": "valor_rede_mais",
         "Valor Redemais - (Confirmado)": "valor_rede_mais", "(%) Redução": "reducao_formula",
@@ -266,15 +285,20 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Data Hora - (PNE)": "data_hora_pne",
         "Vlr Particular - (PNE)": "campo_vazio", "Vlr Particular- (PNE)": "campo_vazio",
         "Vlr RMS - (PNE)": "campo_vazio", "Vlr Rms - (PN E)": "campo_vazio",
-        "Data Adesão": "campo_vazio",
+        "Data Adesão": "campo_vazio", "CPF Titular": "cpf_titular", "Sexo": "sexo",
+        "Data Nascimento": "data_nascimento", "Cod Externo": "cod_externo",
+        "Id Cliente Contrato": "id_cliente_contrato",
+        "Id Contrato Plano": "id_contrato_plano", "Código Plano": "codigo_plano",
     },
     "CONTATOS_ATIVOS": {
-        "Protocolo": "protocolo", "Data": "data", "Data Criação": "data",
+        "Protocolo": "protocolo", "Protocolos": "protocolo",
+        "Data": "data", "Data Criação": "data",
         "Canal de Contato": "canal", "Canal Contato": "canal", "Canal": "canal",
         "Contrato": "contrato", "Programa": "programa", "Plano": "programa",
+        "Cliente": "cliente", "Cliente Contrato": "contrato",
         "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
         "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
-        "Comentários": "comentarios", "Comentário": "comentarios",
+        "Comentários": "comentarios", "Comentário": "comentarios", "Observações": "comentarios",
     },
 }
 
@@ -337,8 +361,9 @@ GRUPOS_POR_CLIENTE = {
         GrupoContrato("BOAVI", igual=("boavi",)),
     ),
     "cardif": (
-        GrupoContrato("BRB AP", contem=("brb ap",)),
-        GrupoContrato("FATURA PROTEGIDA NEON", contem=("fatura protegida neon",)),
+        GrupoContrato("BRB AP", contem=("brb ap",), igual=("brb vida premiada plus",)),
+        GrupoContrato("FATURA PROTEGIDA NEON", contem=("fatura protegida neon",),
+                     igual=("neon vida",)),
         GrupoContrato("MAGALU", contem=("protecao bem estar", "protecao saude")),
     ),
 }

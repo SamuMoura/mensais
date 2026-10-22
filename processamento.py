@@ -34,8 +34,10 @@ class Resultado:
     agendamentos: list = field(default_factory=list)   # LinhaSaida
     contatos_ativos: list = field(default_factory=list) # LinhaSaida
     ignorados_contato_ativo: int = 0
+    contatos_ativos_sem_destino: int = 0
     selecao: object = None                              # filtro.Selecao usada na simulação
     fora_do_filtro_por_aba: dict = field(default_factory=dict)  # registros de outros clientes/contratos
+    contratos_fora_do_grupo: dict = field(default_factory=dict)  # contrato de cliente agrupado -> contagem
     alertas: list = field(default_factory=list)         # textos que exigem atenção antes de gravar
     pendencias: list = field(default_factory=list)     # Ocorrencia
     avisos: list = field(default_factory=list)         # Ocorrencia (do arquivo/registros)
@@ -194,6 +196,13 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
     for aba, num, reg in ler_registros(caminho_origem, validacao.origens):
         if not filtro.pertence(selecao, reg):
             res.fora_do_filtro_por_aba[aba] = res.fora_do_filtro_por_aba.get(aba, 0) + 1
+            if (reg.get("cliente") and normalizar(reg.get("cliente")) == selecao.cliente
+                    and selecao.grupo
+                    and filtro.grupo_do_contrato(
+                        selecao.cliente, normalizar(reg.get("contrato"))) != selecao.grupo):
+                rotulo_contrato = compactar(reg.get("contrato")) or "(sem contrato)"
+                res.contratos_fora_do_grupo[rotulo_contrato] = (
+                    res.contratos_fora_do_grupo.get(rotulo_contrato, 0) + 1)
             continue
 
         res.lidos_por_aba[aba] = res.lidos_por_aba.get(aba, 0) + 1
@@ -208,6 +217,9 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
         if m.chave_aba_origem(aba) == "contato ativo e cobranca":
             if normalizar(reg.get("motivo")) != "contato ativo":
                 res.ignorados_contato_ativo += 1
+                continue
+            if "CONTATOS_ATIVOS" not in validacao.destinos:
+                res.contatos_ativos_sem_destino += 1
                 continue
             res.contatos_ativos.append(_montar_linha(
                 m.MAPA_CONTATOS_ATIVOS, reg, None,
@@ -227,6 +239,7 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
                     "validacao de cadastro", "inclusao de dependentes",
                     "inclusao de dependente", "movimentacao cadastral", "subsidio em medicamentos",
                     "consulta anual medicfacil", "checkup", "check-up", "assistencia pet",
+                    "estorno",
                     "orcamento de consulta", "orcamento de exame", "orcamentos",
                     "orcamento de consulta/exame", "orcamento de consulta/examaes",
                     "orcamento consulta e exame", "orientacao de triagem", "triagem",
@@ -257,6 +270,12 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
         raise ErroValidacao([f"Nenhum registro de '{selecao.descricao}' foi encontrado no "
                              "arquivo ACIONAMENTOS (confira o nome do cliente/grupo)."])
 
+    if res.online and "ONLINE" not in validacao.destinos:
+        raise ErroValidacao([
+            f"O relatório não possui aba de Consultas Online, mas há {len(res.online)} "
+            f"registro(s) Online para '{selecao.descricao}'. Nenhum arquivo foi alterado."
+        ])
+
     filtro.verificar_resultado(res, selecao)
     _conferir_programas(res, validacao, programas)
     if not entradas_inalteradas(validacao, caminho_relatorio, caminho_origem):
@@ -279,18 +298,30 @@ def formatar_resumo(res: Resultado) -> str:
         linhas.append(f"  - {aba}: {n}")
     if res.total_fora_do_filtro:
         linhas.append(f"Registros de outros clientes/contratos (ignorados): {res.total_fora_do_filtro}")
+    if res.contratos_fora_do_grupo:
+        total_sem_grupo = sum(res.contratos_fora_do_grupo.values())
+        linhas.append(f"Registros do cliente fora do grupo selecionado (não processados): {total_sem_grupo}")
+        linhas.extend(f"  - {contrato}: {quantidade}"
+                      for contrato, quantidade in sorted(res.contratos_fora_do_grupo.items()))
     linhas += ["", "Destino dos registros:"]
     linhas.append(f"  - {m.ABA_ATENDIMENTOS}: {len(res.atendimentos)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('ATENDIMENTOS', '?')})")
-    linhas.append(f"  - {m.ABA_ONLINE}: {len(res.online)} "
-                  f"(entrariam a partir da linha {res.linha_livre.get('ONLINE', '?')})")
+    if "ONLINE" in res.linha_livre:
+        linhas.append(f"  - {m.ABA_ONLINE}: {len(res.online)} "
+                      f"(entrariam a partir da linha {res.linha_livre['ONLINE']})")
+    else:
+        linhas.append(f"  - {m.ABA_ONLINE}: destino ausente; registros encontrados: {len(res.online)}.")
     linhas.append(f"  - {m.ABA_AGENDAMENTO}: {len(res.agendamentos)} "
                   f"(entrariam a partir da linha {res.linha_livre.get('AGENDAMENTO', '?')})")
     if res.agendamentos:
         linhas.append("  - Observação: registros da origem AGENDAMENTOS também são incluídos em "
                       f"'{m.ABA_ATENDIMENTOS}'.")
-    linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)} "
-                  f"(entrariam a partir da linha {res.linha_livre.get('CONTATOS_ATIVOS', '?')})")
+    if "CONTATOS_ATIVOS" in res.linha_livre:
+        linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)} "
+                      f"(entrariam a partir da linha {res.linha_livre['CONTATOS_ATIVOS']})")
+    else:
+        linhas.append(f"  - {m.ABA_CONTATOS_ATIVOS}: destino ausente; "
+                      f"registros elegíveis não gravados: {res.contatos_ativos_sem_destino}.")
     if not res.gravacao_suportada:
         linhas.append("  - Gravação indisponível: o formato ou layout do relatório não atende ao contrato "
                       "de gravação. Revise os avisos acima e valide novamente os arquivos.")

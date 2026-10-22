@@ -22,6 +22,8 @@ _MONTHS = {
 _FREQUENCIA_ALIASES = (
     "% Frequencia Serviço", "% Frequencia de Uso", "% Frequencia de Uso - UBS",
 )
+_FREQUENCIA_COMBO_OURO_PARVI = "% Frequencia - COMBO OURO PARVI"
+_PROGRAMAS_COMBO_OURO = ("combo infinitto ouro", "combo ouro parvi")
 _ESPECIALIDADES_FREQUENCIA = frozenset({
     "cardiologia", "clinico geral", "dermatologia",
     "ginecologia e obstetricia", "odontologia", "oftalmologia",
@@ -157,6 +159,8 @@ def _categoria(linha):
         return "consulta anual"
     if motivo in {"checkup", "check up", "check-up"}:
         return "check-up"
+    if motivo == "estorno":
+        return "estorno"
     if motivo == "assistencia pet":
         return "assistencia pet"
     if motivo in {"orientacao de triagem", "triagem", "orientacao saude"}:
@@ -202,6 +206,13 @@ def _eh_triagem(valor):
     return normalizar(valor) in {"triagem", "orientacao de triagem", "orientacao saude"}
 
 
+def _eh_programa_combo_ouro(valor):
+    """Reconhece as famílias aprovadas, aceitando variações de espaços/sufixos."""
+    compacto = re.sub(r"[^a-z0-9]+", " ", normalizar(valor)).strip()
+    return any(compacto == prefixo or compacto.startswith(prefixo + " ")
+               for prefixo in _PROGRAMAS_COMBO_OURO)
+
+
 def _categoria_linha(rotulo):
     chave = normalizar(rotulo)
     if not chave:
@@ -213,6 +224,8 @@ def _categoria_linha(rotulo):
         return "__orcamento__"
     if chave == "consulta anual":
         return "consulta anual"
+    if chave == "check-up anual":
+        return "check-up"
     if chave == "assistencia pet":
         return "assistencia pet"
     if "tele psicologia" in chave or "psicologia online" in chave:
@@ -221,8 +234,12 @@ def _categoria_linha(rotulo):
         return "__triagem__"
     if "orientacao saude" in chave and "triagem" in chave:
         return "__triagem__"
-    if "teleconsulta" in chave or "consultas online" in chave or "consulta online" in chave:
+    compacto = chave.replace(" ", "")
+    if ("teleconsulta" in compacto or "consultasonline" in compacto
+            or "consultaonline" in compacto or "telemedicina" in compacto):
         return "__teleconsultas__"
+    if chave == "estorno":
+        return "estorno"
     aliases = {
         "desconto em medicamento": "descontos em medicamentos",
         "descontos em medicamentos": "descontos em medicamentos",
@@ -258,10 +275,12 @@ def _contagens(resultado):
     datas = [_data_valor((linha.campos or {}).get("data")) for linha in linhas]
     anos = [d.year for d in datas if d is not None]
     if not anos:
-        return {}, None, set()
+        return {}, {}, None, set(), set()
     ano = max(anos)
     contagens = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    combo_ouro = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     meses = set()
+    meses_combo = set()
     for linha, data in zip(linhas, datas):
         if data is None or data.year != ano:
             continue
@@ -279,7 +298,10 @@ def _contagens(resultado):
             categoria = "duvidas e informacoes"
         contagens[bucket][data.month][categoria] += 1
         meses.add(data.month)
-    return contagens, ano, meses
+        if _eh_programa_combo_ouro((linha.campos or {}).get("programa")):
+            combo_ouro[bucket][data.month][categoria] += 1
+            meses_combo.add(data.month)
+    return contagens, combo_ouro, ano, meses, meses_combo
 
 
 def _localizar_estrutura(raiz, compartilhadas):
@@ -329,14 +351,28 @@ def _localizar_estrutura(raiz, compartilhadas):
     return linhas, quantidade_mes, por_categoria
 
 
+def _categorias_sem_linha(contagens, por_categoria):
+    """Soma categorias com eventos que o modelo não possui como linha própria."""
+    disponiveis = set(por_categoria)
+    if "__teleconsultas__" in disponiveis and "__tele_psicologia__" not in disponiveis:
+        disponiveis.add("__tele_psicologia__")  # agregada na linha genérica
+    totais = defaultdict(int)
+    for por_mes in contagens.values():
+        for categoria, quantidade in por_mes.items():
+            if quantidade and categoria not in disponiveis:
+                totais[categoria] += quantidade
+    return dict(totais)
+
+
 def _atualizar_aba(zipfile, caminho, contagens, meses):
     original = zipfile.read(caminho)
     raiz = ET.fromstring(original)
     compartilhadas = _compartilhadas(zipfile)
     estrutura = _localizar_estrutura(raiz, compartilhadas)
     if estrutura is None:
-        return None, ""
+        return None, "", {}
     linhas, quantidade_mes, por_categoria = estrutura
+    sem_linha = _categorias_sem_linha(contagens, por_categoria)
     linhas_por_numero = {numero: linha for numero, _valores, linha in linhas}
     for coluna, mes in quantidade_mes.items():
         if mes not in meses:
@@ -355,16 +391,17 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
     # quando não aparecem em tags editadas. Reutilizar o serializador do
     # gravador mantém essas declarações e evita XML inválido no Excel.
     from gravacao import _xml_serializar
-    return _xml_serializar(raiz, original), caminho
+    return _xml_serializar(raiz, original), caminho, sem_linha
 
 
 def atualizar_frequencias(zipfile, abas, resultado):
     """Atualiza frequência e devolve ``(substituicoes, resumo)``."""
-    contagens, ano, meses = _contagens(resultado)
+    contagens, combo_ouro, ano, meses, meses_combo = _contagens(resultado)
     if ano is None:
         return {}, {"ano": None, "meses": (), "abas": ()}
     substituicoes = {}
     atualizadas = []
+    sem_linha_total = defaultdict(int)
     for bucket in ("padrao", "ubs"):
         if not contagens.get(bucket):
             continue
@@ -372,11 +409,33 @@ def atualizar_frequencias(zipfile, abas, resultado):
         if escolhido is None:
             continue
         nome, caminho = escolhido
-        xml, _ = _atualizar_aba(zipfile, caminho, contagens[bucket], meses)
+        xml, _, sem_linha = _atualizar_aba(zipfile, caminho, contagens[bucket], meses)
         if xml is not None:
             substituicoes[caminho] = xml
             atualizadas.append(nome)
-    return substituicoes, {"ano": ano, "meses": tuple(sorted(meses)), "abas": tuple(atualizadas)}
+            for categoria, quantidade in sem_linha.items():
+                sem_linha_total[categoria] += quantidade
+    combo_aba = next((item for item in abas.values()
+                      if normalizar(item[0]) == normalizar(_FREQUENCIA_COMBO_OURO_PARVI)), None)
+    if combo_aba and meses_combo:
+        combo_agregado = defaultdict(lambda: defaultdict(int))
+        for por_bucket in combo_ouro.values():
+            for mes, categorias in por_bucket.items():
+                for categoria, quantidade in categorias.items():
+                    combo_agregado[mes][categoria] += quantidade
+        nome, caminho = combo_aba
+        xml, _, sem_linha = _atualizar_aba(zipfile, caminho, combo_agregado, meses_combo)
+        if xml is not None:
+            substituicoes[caminho] = xml
+            atualizadas.append(nome)
+            for categoria, quantidade in sem_linha.items():
+                sem_linha_total[categoria] += quantidade
+    return substituicoes, {
+        "ano": ano,
+        "meses": tuple(sorted(meses)),
+        "abas": tuple(atualizadas),
+        "categorias_sem_linha": dict(sem_linha_total),
+    }
 
 
 __all__ = ["atualizar_frequencias"]
