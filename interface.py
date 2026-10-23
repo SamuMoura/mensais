@@ -15,9 +15,7 @@ from processamento import ErroValidacao, formatar_resumo, simular
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
-
-TITULO = "Automação do Relatório de Qualidade — v2026.10.19-streaming"
-VERSAO = TITULO.rsplit("— ", 1)[-1]
+from versao import TITULO, VERSAO
 
 # ------------------------------------------------------------------ aparência
 FONTE = "Segoe UI"
