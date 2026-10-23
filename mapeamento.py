@@ -361,8 +361,8 @@ GRUPOS_POR_CLIENTE = {
         GrupoContrato("BOAVI", igual=("boavi",)),
     ),
     "cardif": (
-        GrupoContrato("BRB AP", contem=("brb ap",), igual=("brb vida premiada plus",)),
-        GrupoContrato("FATURA PROTEGIDA NEON", contem=("fatura protegida neon",),
+        GrupoContrato("BRB", contem=("brb ap",), igual=("brb vida premiada plus",)),
+        GrupoContrato("NEON", contem=("fatura protegida neon",),
                      igual=("neon vida",)),
         GrupoContrato("MAGALU", contem=("protecao bem estar", "protecao saude")),
     ),

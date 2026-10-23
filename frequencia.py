@@ -151,8 +151,10 @@ def _categoria(linha):
     especialidade = _especialidade_frequencia(campos.get("especialidade"))
     aba = normalizar(linha.aba_origem)
 
-    if motivo in {"cancelamento", "chat sem interacao"}:
+    if motivo == "chat sem interacao":
         return None
+    if motivo == "cancelamento":
+        return "cancelamento" if linha.cliente_chave == normalizar("FortBrasil") else None
     if "orcament" in motivo:
         return "__orcamento__"
     if motivo in {"consulta anual medicfacil"}:
@@ -172,6 +174,8 @@ def _categoria(linha):
                 else "__demais__")
 
     categorias = {
+        "chat bot": "duvidas e informacoes",
+        "solicitacao em atraso": "duvidas e informacoes",
         "cancelamento": "cancelamento",
         "duvidas e informacoes": "duvidas e informacoes",
         "desconto em medicamento": "descontos em medicamentos",
@@ -181,8 +185,10 @@ def _categoria(linha):
         "reclamacao": "reclamacao",
         "reset de senha": "reset de senha app/portal",
         "reset de senha app/portal": "reset de senha app/portal",
-        "inclusao de dependente": "inclusao de dependentes",
-        "inclusao de dependentes": "inclusao de dependentes",
+        "inclusao de dependente": "inclusao/exclusao de dependentes",
+        "inclusao de dependentes": "inclusao/exclusao de dependentes",
+        "exclusao de dependente": "inclusao/exclusao de dependentes",
+        "exclusao de dependentes": "inclusao/exclusao de dependentes",
         "subsidio em medicamentos": "subsidio em medicamentos",
     }
     if motivo in categorias:
@@ -217,11 +223,24 @@ def _categoria_linha(rotulo):
     chave = normalizar(rotulo)
     if not chave:
         return None
+    if chave in {"total", "total geral", "base ativa de beneficiarios"}:
+        return None
     if chave in {"demais agendamentos", "demais agendamento"}:
         return "__demais__"
-    if chave in {"orcamentos", "orcamento de consulta/exame", "orcamento de consulta/examaes",
-                 "orcamento consulta e exame"}:
+    if chave in {
+        "orcamento", "orcamentos", "orcamento de consulta/exame",
+        "orcamento de consulta / exame",
+        "orcamento de consulta/examaes", "orcamento consulta e exame",
+    }:
         return "__orcamento__"
+    if chave in {"cancelamento", "cancelamentos", "cancelamento/retencao"}:
+        return "cancelamento"
+    if chave in {
+        "inclusao de dependente", "inclusao de dependentes",
+        "exclusao de dependente", "exclusao de dependentes",
+        "inclusao/exclusao de dependentes",
+    }:
+        return "inclusao/exclusao de dependentes"
     if chave == "consulta anual":
         return "consulta anual"
     if chave == "check-up anual":
@@ -230,7 +249,10 @@ def _categoria_linha(rotulo):
         return "assistencia pet"
     if "tele psicologia" in chave or "psicologia online" in chave:
         return "__tele_psicologia__"
-    if chave in {"triagem", "orientacao de triagem", "orientacao saude"}:
+    if chave in {
+        "triagem", "orientacao de triagem", "orientacao saude",
+        "orientacao saude e tele medicina", "orientacao saude e telemedicina",
+    }:
         return "__triagem__"
     if "orientacao saude" in chave and "triagem" in chave:
         return "__triagem__"
@@ -356,6 +378,8 @@ def _categorias_sem_linha(contagens, por_categoria):
     disponiveis = set(por_categoria)
     if "__teleconsultas__" in disponiveis and "__tele_psicologia__" not in disponiveis:
         disponiveis.add("__tele_psicologia__")  # agregada na linha genérica
+    if "__teleconsultas__" in disponiveis and "__triagem__" not in disponiveis:
+        disponiveis.add("__triagem__")  # agregada se não houver linha de triagem
     totais = defaultdict(int)
     for por_mes in contagens.values():
         for categoria, quantidade in por_mes.items():
@@ -383,6 +407,8 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
             valor = contagens.get(mes, {}).get(categoria, 0)
             if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
                 valor += contagens.get(mes, {}).get("__tele_psicologia__", 0)
+            if categoria == "__teleconsultas__" and "__triagem__" not in por_categoria:
+                valor += contagens.get(mes, {}).get("__triagem__", 0)
             if valor:
                 _definir_numero(celula, valor)
             else:

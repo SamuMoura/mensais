@@ -59,12 +59,13 @@ def calcular_comentario(registro: dict):
     return limpar(registro.get("submotivo"))
 
 
-def classificar(registro: dict) -> Decisao:
+def classificar(registro: dict, permitir_cancelamento: bool = False) -> Decisao:
     motivo = normalizar(registro.get("motivo"))
     if not motivo:
         return Decisao(PENDENCIA, pendencia="Motivo do contato (Tipo Solicitação) vazio.")
 
-    if eh_cancelamento(registro):
+    if eh_cancelamento(registro) and not (
+            permitir_cancelamento and motivo == MOTIVO_CANCELAMENTO):
         return Decisao(PENDENCIA, pendencia=PENDENCIA_CANCELAMENTO)
 
     # Motivo com cara de telessaúde, mas grafia divergente da esperada.

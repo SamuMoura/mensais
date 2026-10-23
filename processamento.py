@@ -210,7 +210,11 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
         if programa:
             programas.setdefault(programa, compactar(reg.get("programa")))
 
-        if regras.eh_cancelamento(reg):
+        permitir_cancelamento = (
+            selecao.cliente == normalizar("FortBrasil")
+            and normalizar(reg.get("motivo")) == regras.MOTIVO_CANCELAMENTO
+        )
+        if regras.eh_cancelamento(reg) and not permitir_cancelamento:
             res.pendencias.append(Ocorrencia(aba, num, regras.PENDENCIA_CANCELAMENTO))
             continue
 
@@ -226,7 +230,7 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
                 m.COLUNAS_CONTATOS_ATIVOS, aba, num, res.avisos))
             continue
 
-        decisao = regras.classificar(reg)
+        decisao = regras.classificar(reg, permitir_cancelamento=permitir_cancelamento)
         for aviso in decisao.avisos:
             res.avisos.append(Ocorrencia(aba, num, aviso))
 
@@ -238,6 +242,7 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
                     "reclamacao", "reset de senha", "reset de senha app/portal",
                     "validacao de cadastro", "inclusao de dependentes",
                     "inclusao de dependente", "movimentacao cadastral", "subsidio em medicamentos",
+                    "chat bot", "solicitacao em atraso",
                     "consulta anual medicfacil", "checkup", "check-up", "assistencia pet",
                     "estorno",
                     "orcamento de consulta", "orcamento de exame", "orcamentos",

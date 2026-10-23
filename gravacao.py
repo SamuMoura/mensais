@@ -139,6 +139,115 @@ def _arquivo_tabela(zipfile, caminho_planilha, nome_tabela):
     return None
 
 
+def _desanexar_querytables(zipfile, substituicoes, removidas):
+    """Converte tabelas externas alteradas em tabelas estáticas na cópia gerada.
+
+    O original permanece intacto. Só são desanexadas tabelas do tipo queryTable
+    que serão escritas; as demais consultas, conexões e tabelas do modelo ficam
+    preservadas. A correspondência usa os IDs de campos OOXML, não a ordem/nome
+    dos arquivos queryTableN.xml.
+    """
+    arquivos_tabelas = sorted(
+        nome for nome in substituicoes
+        if nome.startswith("xl/tables/") and nome.endswith(".xml")
+    )
+    arquivos_query = sorted(
+        nome for nome in zipfile.namelist()
+        if nome.startswith("xl/queryTables/queryTable") and nome.endswith(".xml")
+    )
+    partes_remover = set()
+    quantidade = 0
+
+    for caminho_tabela in arquivos_tabelas:
+        original = substituicoes[caminho_tabela]
+        tabela = _xml_ler(original)
+        if tabela.get("tableType") != "queryTable":
+            continue
+        colunas = tabela.find(_q(_NS_MAIN, "tableColumns"))
+        ids_tabela = [
+            coluna.get("queryTableFieldId")
+            for coluna in (list(colunas) if colunas is not None else [])
+            if coluna.get("queryTableFieldId") is not None
+        ]
+        correspondencias = []
+        for caminho_query in arquivos_query:
+            query = _xml_ler(zipfile.read(caminho_query))
+            refresh = query.find(_q(_NS_MAIN, "queryTableRefresh"))
+            campos = refresh.find(_q(_NS_MAIN, "queryTableFields")) if refresh is not None else None
+            ids_query = [
+                campo.get("id") for campo in (list(campos) if campos is not None else [])
+                if campo.get("id") is not None
+            ]
+            if ids_tabela and len(ids_tabela) == len(ids_query) and set(ids_tabela) == set(ids_query):
+                correspondencias.append(caminho_query)
+
+        if len(correspondencias) != 1:
+            raise ValueError(
+                f"Não foi possível identificar com segurança a consulta externa da tabela "
+                f"'{tabela.get('displayName') or tabela.get('name')}'. "
+                "A cópia não foi publicada para evitar uma remoção incorreta."
+            )
+
+        caminho_query = correspondencias[0]
+        tabela.attrib.pop("tableType", None)
+        if colunas is not None:
+            for coluna in list(colunas):
+                coluna.attrib.pop("queryTableFieldId", None)
+        substituicoes[caminho_tabela] = _xml_serializar(tabela, original)
+        partes_remover.add(caminho_query)
+        relacionamento_query = posixpath.join(
+            posixpath.dirname(caminho_query), "_rels",
+            posixpath.basename(caminho_query) + ".rels",
+        )
+        if relacionamento_query in zipfile.namelist():
+            partes_remover.add(relacionamento_query)
+        quantidade += 1
+
+    if not partes_remover:
+        return 0
+
+    # Retira os Overrides das partes que deixam de existir.
+    tipos_path = "[Content_Types].xml"
+    tipos_original = substituicoes.get(tipos_path, zipfile.read(tipos_path))
+    tipos_root = _xml_ler(tipos_original)
+    ns_ct = "http://schemas.openxmlformats.org/package/2006/content-types"
+    nomes_partes = {"/" + nome for nome in partes_remover}
+    for override in list(tipos_root.findall(_q(ns_ct, "Override"))):
+        if override.get("PartName") in nomes_partes:
+            tipos_root.remove(override)
+    substituicoes[tipos_path] = _xml_serializar(tipos_root, tipos_original)
+
+    # Remova eventuais relacionamentos explícitos; a maioria dos modelos liga
+    # a QueryTable à tabela pelo tipo da tabela e pelos IDs de seus campos.
+    nomes_zip = set(zipfile.namelist())
+    for caminho_rel in (nome for nome in nomes_zip if nome.endswith(".rels")):
+        if caminho_rel in partes_remover:
+            continue
+        raiz_rel = _xml_ler(zipfile.read(caminho_rel))
+        if "/_rels/" in caminho_rel:
+            pasta, arquivo_rel = caminho_rel.split("/_rels/", 1)
+            caminho_origem = posixpath.join(pasta, arquivo_rel[:-5])
+            pasta_origem = posixpath.dirname(caminho_origem)
+        elif caminho_rel == "_rels/.rels":
+            pasta_origem = ""
+        else:
+            continue
+        alterado = False
+        for relacionamento in list(raiz_rel):
+            alvo = relacionamento.get("Target", "")
+            caminho_alvo = (alvo.lstrip("/") if alvo.startswith("/") else
+                            posixpath.normpath(posixpath.join(pasta_origem, alvo)))
+            if caminho_alvo in partes_remover:
+                raiz_rel.remove(relacionamento)
+                alterado = True
+        if alterado:
+            substituicoes[caminho_rel] = _xml_serializar(
+                raiz_rel, zipfile.read(caminho_rel))
+
+    removidas.update(partes_remover)
+    return quantidade
+
+
 def _atualizar_referencia(referencia, fim_novo):
     min_col, min_row, max_col, max_row = range_boundaries(referencia)
     fim = max(max_row, fim_novo)
@@ -231,6 +340,8 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
         campo = "comentario_calculado"
 
     valor = campos.get(campo)
+    if campo == "protocolo" and limpar(valor) is None:
+        return "—"
     if campo == "reducao_formula":
         colunas = {normalizar(nome): indice for nome, indice in info.colunas.items()}
         coluna_particular = colunas.get("valor particular")
@@ -739,6 +850,16 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                         tipos_root.remove(override)
                 substituicoes[tipos_path] = _xml_serializar(
                     tipos_root, origem_zip.read(tipos_path))
+            consultas_desanexadas = _desanexar_querytables(
+                origem_zip, substituicoes, removidas)
+            if consultas_desanexadas:
+                resultado.avisos.append(Ocorrencia(
+                    "(modelo)", 0,
+                    "Foram convertidas em tabelas estáticas apenas na cópia de saída: "
+                    f"{consultas_desanexadas} tabela(s) ligada(s) a consulta(s) externa(s). "
+                    "Essas tabelas não serão atualizadas por consultas externas; o modelo original "
+                    "e as demais consultas permanecem intactos."
+                ))
             styles_xml = styles_atualizados()
             if styles_xml is not None:
                 substituicoes["xl/styles.xml"] = styles_xml

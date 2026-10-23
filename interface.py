@@ -12,6 +12,7 @@ import mapeamento as m
 from filtro import Selecao, catalogar, grupos_do_cliente
 from gravacao import gravar
 from processamento import ErroValidacao, formatar_resumo, simular
+from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
 
@@ -335,8 +336,7 @@ class App(ttk.Frame):
         logo = tk.Frame(lateral, bg=LATERAL)
         logo.pack(fill="x", padx=20, pady=(22, 26))
         try:
-            self._logo_lateral = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
-            self._logo_lateral = self._logo_lateral.subsample(4, 4)
+            self._logo_lateral = carregar_imagem_ajustada(_recurso("RMS-logo.png"), 48)
             tk.Label(logo, image=self._logo_lateral, bg=LATERAL).pack(side="left")
         except tk.TclError:
             # Fallback para executar a aplicação sem os arquivos de recursos.
@@ -375,8 +375,7 @@ class App(ttk.Frame):
         cab = tk.Frame(pagina, bg=FUNDO)
         cab.grid(row=0, column=0, columnspan=2, sticky="ew")
         try:
-            self._logo_cabecalho = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
-            self._logo_cabecalho = self._logo_cabecalho.subsample(3, 3)
+            self._logo_cabecalho = carregar_imagem_ajustada(_recurso("RMS-logo.png"), 64)
             tk.Label(cab, image=self._logo_cabecalho, bg=FUNDO).pack(side="left")
         except tk.TclError:
             c = tk.Canvas(cab, width=58, height=58, bg=FUNDO, highlightthickness=0)
@@ -1014,7 +1013,7 @@ def iniciar():
     raiz.geometry("1320x900")
     raiz.minsize(1040, 640)
     try:
-        raiz._rms_icon = tk.PhotoImage(file=str(_recurso("RMS-logo.png")))
+        raiz._rms_icon = carregar_imagem_ajustada(_recurso("RMS-logo.png"), 64)
         raiz.iconphoto(True, raiz._rms_icon)
     except tk.TclError:
         pass
