@@ -300,6 +300,24 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
         "Comentários": "comentarios", "Comentário": "comentarios", "Observações": "comentarios",
     },
+    "RECLAMACOES_BASE": {
+        "Data do Atendimento": "data_atendimento", "Data da Reclamação": "data_reclamacao",
+        "Data da reclamação": "data_reclamacao", "Data 1º Resposta": "data_resposta",
+        "Data 1° resposta": "data_resposta", "Data 1ª resposta": "data_resposta",
+        "1° resposta": "data_resposta", "1º resposta": "data_resposta",
+        "Data Solução": "data_solucao", "Data de Solução": "data_solucao",
+        "Finalização": "data_solucao", "Data Finalização": "data_solucao",
+        "Canal de entrada": "canal_entrada", "Número do Atendimento": "numero_atendimento",
+        "Protocolo": "numero_atendimento", "Usuário": "usuario", "Nome": "usuario",
+        "CPF": "cpf", "Programa": "programa", "Plano": "programa",
+        "Área Reclamada": "area_reclamada", "Área afetada": "area_reclamada",
+        "Responsável pela Análise": "responsavel_analise",
+        "Criado Por": "responsavel_analise", "Motivo": "motivo",
+        "Tabulação - Reclamação": "motivo",
+        "Resumo da Reclamação": "resumo", "Comentário": "resumo",
+        "Análise e tratativas": "analise_tratativas", "Tratativa": "analise_tratativas",
+        "Procedência": "procedencia", "Procedencia": "procedencia",
+    },
 }
 
 MAPA_CABECALHOS_GRAVACAO = {

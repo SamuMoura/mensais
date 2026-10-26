@@ -10,8 +10,8 @@ from pathlib import Path
 
 import mapeamento as m
 from filtro import Selecao, catalogar, grupos_do_cliente
-from gravacao import gravar
-from processamento import ErroValidacao, formatar_resumo, simular
+from bases_adicionais import gravar_com_bases, simular_bases_adicionais
+from processamento import ErroValidacao, Ocorrencia, formatar_resumo, simular
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
@@ -45,9 +45,11 @@ LEGENDA_ERROS_VALIDACAO = "Problemas que impedem o processamento."
 TEXTO_INFO_INICIAL = ("Selecione a planilha de origem e carregue a lista de clientes "
                       "para habilitar a seleção de contratos.")
 TEXTO_AJUDA = (
-    "1. Escolha o Relatório de Qualidade (destino) e o arquivo ACIONAMENTOS (origem).\n"
+    "1. Escolha o Relatório de Qualidade e as bases que deseja processar.\n"
     "2. Carregue os clientes, escolha o cliente (e o grupo de contratos, quando solicitado).\n"
-    "3. Valide os arquivos, simule a importação e grave a nova cópia.\n\n"
+    "3. Valide, simule e grave a nova cópia. As bases adicionais devem conter os dados de um mês.\n\n"
+    "ACIONAMENTOS continua funcionando como antes. Reclamações e Telefonia são opcionais. "
+    "NPS/CSAT está suspenso e não é lido nesta versão.\n\n"
     "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
     "instalado, convertidos apenas em uma cópia temporária durante a gravação. A saída é "
     "XLSX; se necessário, converta-a manualmente para XLSB."
@@ -254,6 +256,8 @@ class App(ttk.Frame):
 
         self.var_relatorio = tk.StringVar()
         self.var_origem = tk.StringVar()
+        self.var_reclamacoes = tk.StringVar()
+        self.var_telefonia = tk.StringVar()
         self.var_saida = tk.StringVar()
         self.var_cliente = tk.StringVar()
         self.var_grupo = tk.StringVar()
@@ -289,7 +293,14 @@ class App(ttk.Frame):
                             self.var_relatorio, self._escolher_relatorio)
         self._linha_arquivo(corpo, 1, "Planilha de origem", "ACIONAMENTOS (dados brutos)",
                             self.var_origem, self._escolher_origem)
-        self._linha_arquivo(corpo, 2, "Salvar resultado como", "Nome do arquivo de saída (.xlsx)",
+        self._linha_arquivo(corpo, 2, "Base de Reclamações", "Opcional — origem da Base Reclamações",
+                            self.var_reclamacoes, self._escolher_reclamacoes)
+        self._linha_arquivo(corpo, 3, "Base de Telefonia", "Opcional — selecione se disponível para o cliente",
+                            self.var_telefonia, self._escolher_telefonia)
+        tk.Label(corpo, text="NPS/CSAT: processamento suspenso nesta versão; essa base não será lida.",
+                 bg=BRANCO, fg=CINZA, font=(FONTE, 9), anchor="w").grid(
+                     row=4, column=0, sticky="ew", pady=(0, 8))
+        self._linha_arquivo(corpo, 5, "Salvar resultado como", "Nome do arquivo de saída (.xlsx)",
                             self.var_saida, self._escolher_saida)
 
         # 2. Configuração do relatório
@@ -578,7 +589,8 @@ class App(ttk.Frame):
     # ------------------------------------------------------- seleção de cliente
     def _conectar_observadores(self):
         """Entradas invalidam a validação; cliente/grupo invalidam só a simulação."""
-        for variavel in (self.var_relatorio, self.var_origem):
+        for variavel in (self.var_relatorio, self.var_origem,
+                         self.var_reclamacoes, self.var_telefonia):
             variavel.trace_add("write", self._arquivos_alterados)
         for variavel in (self.var_cliente, self.var_grupo):
             variavel.trace_add("write", self._entrada_alterada)
@@ -745,6 +757,20 @@ class App(ttk.Frame):
             self.var_origem.set(caminho)
             self._carregar_clientes()
 
+    def _escolher_reclamacoes(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base de Reclamações",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_reclamacoes.set(caminho)
+
+    def _escolher_telefonia(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base de Telefonia",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_telefonia.set(caminho)
+
     def _escolher_saida(self):
         selecao = self._selecao_atual()
         sugestao = f"Relatório de Qualidade - {selecao.sugestao_nome_arquivo}.xlsx" if selecao else ""
@@ -799,6 +825,18 @@ class App(ttk.Frame):
         alertas = getattr(res, "alertas", None) or ()
         if alertas:
             linhas.append(("aviso", "Alertas que exigem atenção antes de gravar", len(alertas)))
+        extra = getattr(res, "bases_adicionais", None) or {}
+        if extra:
+            linhas.append(("sucesso", "Registros da Base Reclamações",
+                           len(extra.get("reclamacoes", ()))) )
+            if extra.get("updates_reclamacoes"):
+                linhas.append(("sucesso", "Indicadores da aba Reclamações a atualizar",
+                               len(extra["updates_reclamacoes"])))
+            if extra.get("updates_telefonia"):
+                linhas.append(("sucesso", "Indicadores telefônicos a preencher",
+                               len(extra["updates_telefonia"])))
+            if extra.get("avisos"):
+                linhas.append(("aviso", "Avisos das bases adicionais", len(extra["avisos"])))
         for tipo, descricao, qtd in linhas:
             self.tree_resumo.insert("", "end", values=(glifos[tipo], descricao, _milhar(qtd)),
                                     tags=(tipo,) if tipo != "sucesso" else ())
@@ -806,6 +844,9 @@ class App(ttk.Frame):
     def _parametros(self):
         return (self.var_relatorio.get().strip(), self.var_origem.get().strip(),
                 self.var_saida.get().strip() or None)
+
+    def _bases_adicionais_atuais(self):
+        return (self.var_reclamacoes.get().strip(), self.var_telefonia.get().strip())
 
     def _entrada_alterada(self, *_):
         """Cliente/grupo mudou: mantém a validação dos arquivos, invalida a simulação."""
@@ -846,6 +887,11 @@ class App(ttk.Frame):
         self._limpar_tabelas()
         try:
             v = validar(*self._parametros(), somente_leitura=True)
+            for rotulo, caminho in (("Reclamações", self.var_reclamacoes.get().strip()),
+                                    ("Telefonia", self.var_telefonia.get().strip())):
+                if caminho and (not Path(caminho).is_file()
+                                or Path(caminho).suffix.lower() not in {".xlsx", ".xlsm", ".xlsb"}):
+                    v.erros.append(f"{rotulo}: selecione um arquivo Excel existente (.xlsx, .xlsm ou .xlsb).")
         except Exception as exc:  # falha inesperada: nunca deixar a janela “morrer” em silêncio
             self._falha_inesperada(exc)
             return
@@ -877,20 +923,35 @@ class App(ttk.Frame):
                         "quando solicitado) antes de simular.")
             return
         relatorio, origem, saida = self._parametros()
+        adicionais = self._bases_adicionais_atuais()
         validacao_previa = self._validacao_pronta
         self._executar(lambda: self._simular_com_cache(
-                           relatorio, origem, saida, selecao, validacao_previa),
+                           relatorio, origem, saida, selecao, validacao_previa, adicionais),
                        lambda res: self._simulacao_concluida(
-                           res, relatorio, origem, selecao), "Simulando importação…")
+                           res, relatorio, origem, selecao, adicionais), "Simulando importação…")
 
     @staticmethod
-    def _simular_com_cache(relatorio, origem, saida, selecao, validacao_previa):
+    def _simular_com_cache(relatorio, origem, saida, selecao, validacao_previa, adicionais=()):
         """Revalida em segundo plano se o fingerprint mudou; caso contrário, reutiliza-o."""
         if validacao_previa is not None and not entradas_inalteradas(
                 validacao_previa, relatorio, origem):
             validacao_previa = None
-        return simular(relatorio, origem, saida, selecao=selecao,
-                       validacao_previa=validacao_previa)
+        res = simular(relatorio, origem, saida, selecao=selecao,
+                      validacao_previa=validacao_previa)
+        caminho_reclamacoes, caminho_telefonia = adicionais
+        if caminho_reclamacoes or caminho_telefonia:
+            extra = simular_bases_adicionais(
+                relatorio, caminho_reclamacoes or None, caminho_telefonia or None,
+                selecao)
+            extra["paths"] = (caminho_reclamacoes or None, caminho_telefonia or None)
+            res.bases_adicionais = extra
+            res.pendencias.extend(extra.get("pendencias", ()))
+            res.avisos.extend(
+                Ocorrencia("(bases adicionais)", 0, aviso)
+                for aviso in extra.get("avisos", ()))
+        else:
+            res.bases_adicionais = None
+        return res
 
     def _exibir_resultado(self, res):
         self._limpar_tabelas()
@@ -903,23 +964,30 @@ class App(ttk.Frame):
 
         importar = (len(res.atendimentos) + len(res.online) + len(res.agendamentos)
                     + len(res.contatos_ativos))
+        extra = getattr(res, "bases_adicionais", None) or {}
+        importar += len(extra.get("reclamacoes", ()))
         pendencias = len(res.pendencias)
         avisos_validacao = getattr(getattr(res, "validacao", None), "avisos", None) or ()
-        avisos = len(getattr(res, "alertas", None) or ()) + len(avisos_validacao)
+        avisos = (len(getattr(res, "alertas", None) or ())
+                  + len(getattr(res, "avisos", None) or ()) + len(avisos_validacao))
         # "Identificados" = o que será importado + o que ficou de fora como pendência.
         self._definir_metricas(importar + pendencias, importar, avisos, pendencias)
         self._preencher_resumo(res, importar)
         self._atualizar_contagens()
 
     def _simulacao_concluida(self, res, relatorio_snapshot=None, origem_snapshot=None,
-                             selecao_snapshot=None):
+                             selecao_snapshot=None, adicionais_snapshot=()):
         caminhos_iguais = (
             relatorio_snapshot is None
             or (self.var_relatorio.get().strip() == relatorio_snapshot
                 and self.var_origem.get().strip() == origem_snapshot)
         )
         selecao_igual = selecao_snapshot is None or self._selecao_atual() == selecao_snapshot
-        if not caminhos_iguais or not selecao_igual:
+        try:
+            adicionais_iguais = not adicionais_snapshot or self._bases_adicionais_atuais() == adicionais_snapshot
+        except ValueError:
+            adicionais_iguais = False
+        if not caminhos_iguais or not selecao_igual or not adicionais_iguais:
             self._validacao_pronta = res.validacao if caminhos_iguais else None
             self._ultimo_resultado = None
             self._selecao_simulada = None
@@ -934,7 +1002,22 @@ class App(ttk.Frame):
                                            "O resultado foi descartado; simule novamente.")
             return
         self._exibir_resultado(res)
-        self._mostrar_texto(formatar_resumo(res))
+        texto = formatar_resumo(res)
+        if res.bases_adicionais:
+            extra = res.bases_adicionais
+            texto += ("\n\nBases adicionais — competência inferida pelas datas dos arquivos:\n"
+                      f"Reclamações: {len(extra.get('reclamacoes', ())) } registro(s) detalhado(s).\n"
+                      f"Telefonia: {len(extra.get('telefonia', {}))} grupo(s) calculado(s).\n"
+                      "NPS/CSAT: suspenso e não processado nesta versão.")
+            for grupo, stats in extra.get("telefonia", {}).items():
+                tme = "—" if stats.get("tme") is None else f"{stats['tme'] * 86400:.1f}s"
+                tma = "—" if stats.get("tma") is None else f"{stats['tma'] * 86400:.1f}s"
+                texto += (f"\n{grupo}: recebidas {stats['recebidas']}, atendidas {stats['atendidas']}, "
+                          f"abandonadas {stats['abandonadas']}, atendidas ≤60 s {stats['ate60']}, "
+                          f"abandono {stats['abandono']:.1%}, TME {tme}, TMA {tma}.")
+            if extra.get("avisos"):
+                texto += "\nAvisos: " + " | ".join(extra["avisos"])
+        self._mostrar_texto(texto)
         self._ultimo_resultado = res
         self._validacao_pronta = res.validacao
         self._selecao_simulada = res.selecao
@@ -972,6 +1055,13 @@ class App(ttk.Frame):
                   f"    {m.ABA_AGENDAMENTO}: {len(res.agendamentos)}\n"
                   f"    {m.ABA_CONTATOS_ATIVOS}: {len(res.contatos_ativos)}\n"
                   f"Pendências (não gravadas): {len(res.pendencias)}")
+        extra = getattr(res, "bases_adicionais", None) or {}
+        if extra:
+            resumo += (f"\n    Base Reclamações: {len(extra.get('reclamacoes', ())) } registro(s)\n"
+                       f"    Indicadores de Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s)")
+            if extra.get("paths"):
+                resumo += "\n\nArquivos adicionais selecionados:"
+                resumo += "\n" + "\n".join(Path(p).name for p in extra["paths"] if p)
         if res.alertas:
             resumo += "\n\nATENÇÃO:\n" + "\n".join(f"  - {a}" for a in res.alertas)
         if not messagebox.askyesno(TITULO, resumo + "\n\nConfirmar gravação?",
@@ -986,16 +1076,29 @@ class App(ttk.Frame):
         ):
             return
         self._executar(
-            lambda: gravar(relatorio, origem, saida, sobrescrever=existe, selecao=selecao,
-                           resultado_previo=res),
+            lambda: gravar_com_bases(
+                relatorio, origem, saida, res.bases_adicionais,
+                sobrescrever=existe, selecao=selecao, resultado_previo=res),
             lambda resultado: self._gravacao_concluida(resultado, caminho), "Gravando nova cópia…")
 
     def _gravacao_concluida(self, res, caminho):
         self._exibir_resultado(res)
-        self._mostrar_texto(formatar_resumo(res) + f"\n\nArquivo criado: {caminho.resolve()}")
+        texto = formatar_resumo(res)
+        extra = getattr(res, "bases_adicionais", None)
+        if extra:
+            texto += ("\n\nBases adicionais\n"
+                      f"Reclamações: {len(extra.get('reclamacoes', ())) } registro(s).\n"
+                      f"Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s) atualizada(s).\n"
+                      "NPS/CSAT: suspenso e não processado nesta versão.")
+        self._mostrar_texto(texto + f"\n\nArquivo criado: {caminho.resolve()}")
         messagebox.showinfo(TITULO, f"Relatório gravado com sucesso:\n{caminho.resolve()}")
 
     def _falha_inesperada(self, exc):
+        if isinstance(exc, PermissionError):
+            mensagem = str(exc)
+            self._mostrar_texto(f"Não foi possível publicar o arquivo:\n{mensagem}")
+            messagebox.showerror(TITULO, mensagem)
+            return
         self._mostrar_texto(f"Erro inesperado: {type(exc).__name__}: {exc}")
         messagebox.showerror(TITULO, f"Ocorreu um erro inesperado:\n{type(exc).__name__}: {exc}")
 

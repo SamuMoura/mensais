@@ -119,6 +119,21 @@ def _mapear_abas(zipfile):
     return resultado, epoch
 
 
+def _forcar_recalculo(zipfile, substituicoes):
+    """Solicita ao Excel recálculo completo de fórmulas na cópia gerada."""
+    caminho = "xl/workbook.xml"
+    original = zipfile.read(caminho)
+    workbook = _xml_ler(original)
+    calc = workbook.find(_q(_NS_MAIN, "calcPr"))
+    if calc is None:
+        calc = ET.SubElement(workbook, _q(_NS_MAIN, "calcPr"))
+    calc.set("calcMode", "auto")
+    calc.set("fullCalcOnLoad", "1")
+    calc.set("forceFullCalc", "1")
+    calc.set("calcOnSave", "1")
+    substituicoes[caminho] = _xml_serializar(workbook, original)
+
+
 def _arquivo_tabela(zipfile, caminho_planilha, nome_tabela):
     rel_path = posixpath.join(
         posixpath.dirname(caminho_planilha), "_rels",
@@ -361,7 +376,8 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
 
     if campo == "cpf":
         valor, _ = converter_cpf(valor)
-    elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne", "data_adesao"}:
+    elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne", "data_adesao",
+                   "data_atendimento", "data_reclamacao"}:
         valor, aviso = converter_data(valor)
         if aviso:
             resultado.avisos.append(Ocorrencia(registro.aba_origem, registro.linha_origem, aviso))
@@ -841,7 +857,6 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                         rel_root.remove(rel)
                 substituicoes[rel_path] = _xml_serializar(
                     rel_root, origem_zip.read(rel_path))
-
                 tipos_path = "[Content_Types].xml"
                 tipos_root = _xml_ler(origem_zip.read(tipos_path))
                 ns_ct = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -850,6 +865,9 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                         tipos_root.remove(override)
                 substituicoes[tipos_path] = _xml_serializar(
                     tipos_root, origem_zip.read(tipos_path))
+            # Garante que fórmulas preservadas (por exemplo, o Total Geral
+            # da frequência) sejam recalculadas no Excel sem exigir F2/Enter.
+            _forcar_recalculo(origem_zip, substituicoes)
             consultas_desanexadas = _desanexar_querytables(
                 origem_zip, substituicoes, removidas)
             if consultas_desanexadas:
