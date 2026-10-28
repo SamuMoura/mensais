@@ -343,6 +343,10 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
         return None
     campos = registro.campos or {}
 
+    if (destino == "NPS_BASE" and normalizar(cabecalho) == normalizar("Programa")
+            and "programa" in campos):
+        campo = "programa"
+
     if campo == "observacoes_medicfacil":
         if normalizar(campos.get("motivo")) != normalizar("DÚVIDAS E INFORMAÇÕES"):
             return None
@@ -377,7 +381,7 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
     if campo == "cpf":
         valor, _ = converter_cpf(valor)
     elif campo in {"data", "data_resposta", "data_confirmada", "data_hora_pne", "data_adesao",
-                   "data_atendimento", "data_reclamacao"}:
+                   "data_atendimento", "data_reclamacao", "data_pesquisa"}:
         valor, aviso = converter_data(valor)
         if aviso:
             resultado.avisos.append(Ocorrencia(registro.aba_origem, registro.linha_origem, aviso))

@@ -12,6 +12,7 @@ import mapeamento as m
 from filtro import Selecao, catalogar, grupos_do_cliente
 from bases_adicionais import gravar_com_bases, simular_bases_adicionais
 from processamento import ErroValidacao, Ocorrencia, formatar_resumo, simular
+from relatorio_resumido import extrair_clientes, validar_arquivos_resumido
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
@@ -48,8 +49,8 @@ TEXTO_AJUDA = (
     "1. Escolha o Relatório de Qualidade e as bases que deseja processar.\n"
     "2. Carregue os clientes, escolha o cliente (e o grupo de contratos, quando solicitado).\n"
     "3. Valide, simule e grave a nova cópia. As bases adicionais devem conter os dados de um mês.\n\n"
-    "ACIONAMENTOS continua funcionando como antes. Reclamações e Telefonia são opcionais. "
-    "NPS/CSAT está suspenso e não é lido nesta versão.\n\n"
+    "ACIONAMENTOS continua funcionando como antes. Reclamações, Telefonia e NPS/CSAT são opcionais. "
+    "NPS usa Data da Pesquisa como competência; Cardif e blocos Geral/RMS Geral permanecem manuais.\n\n"
     "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
     "instalado, convertidos apenas em uma cópia temporária durante a gravação. A saída é "
     "XLSX; se necessário, converta-a manualmente para XLSB."
@@ -258,9 +259,17 @@ class App(ttk.Frame):
         self.var_origem = tk.StringVar()
         self.var_reclamacoes = tk.StringVar()
         self.var_telefonia = tk.StringVar()
+        self.var_nps = tk.StringVar()
         self.var_saida = tk.StringVar()
         self.var_cliente = tk.StringVar()
         self.var_grupo = tk.StringVar()
+        self.var_resumido_base = tk.StringVar()
+        self.var_resumido_modelo = tk.StringVar()
+        self.var_validacao_resumido = tk.StringVar(value="Arquivos ainda não validados.")
+        self._resumido_clientes = {}
+        self._resumido_vars = {}
+        self._resumido_lista = None
+        self._resumido_canvas = None
         self._resultado_pronto = False
         self._ocupado = False
         self._catalogo = None
@@ -275,8 +284,14 @@ class App(ttk.Frame):
         self._conectar_observadores()
 
         self._montar_lateral()
-        area = AreaRolavel(self, FUNDO)
-        area.grid(row=0, column=1, sticky="nsew")
+        self._conteudo = tk.Frame(self, bg=FUNDO)
+        self._conteudo.grid(row=0, column=1, sticky="nsew")
+        self._conteudo.columnconfigure(0, weight=1)
+        self._conteudo.rowconfigure(0, weight=1)
+        self.tab_mensal = tk.Frame(self._conteudo, bg=FUNDO)
+        self.tab_mensal.grid(row=0, column=0, sticky="nsew")
+        area = AreaRolavel(self.tab_mensal, FUNDO)
+        area.pack(fill="both", expand=True)
         pagina = tk.Frame(area.conteudo, bg=FUNDO)
         pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
         pagina.columnconfigure(0, weight=7, uniform="col")
@@ -297,9 +312,8 @@ class App(ttk.Frame):
                             self.var_reclamacoes, self._escolher_reclamacoes)
         self._linha_arquivo(corpo, 3, "Base de Telefonia", "Opcional — selecione se disponível para o cliente",
                             self.var_telefonia, self._escolher_telefonia)
-        tk.Label(corpo, text="NPS/CSAT: processamento suspenso nesta versão; essa base não será lida.",
-                 bg=BRANCO, fg=CINZA, font=(FONTE, 9), anchor="w").grid(
-                     row=4, column=0, sticky="ew", pady=(0, 8))
+        self._linha_arquivo(corpo, 4, "Base de NPS/CSAT", "Opcional — origem mensal de pesquisas",
+                            self.var_nps, self._escolher_nps)
         self._linha_arquivo(corpo, 5, "Salvar resultado como", "Nome do arquivo de saída (.xlsx)",
                             self.var_saida, self._escolher_saida)
 
@@ -336,6 +350,12 @@ class App(ttk.Frame):
         self._configurar_grupos(None)
         self._limpar_tabelas()
 
+        self.tab_resumido = tk.Frame(self._conteudo, bg=FUNDO)
+        self._montar_pagina_resumido(self.tab_resumido)
+        self.tab_resumido.grid(row=0, column=0, sticky="nsew")
+        self.tab_resumido.grid_remove()
+        self._navegar("Relatório Mensal")
+
     # ------------------------------------------------------------ construção
     def _montar_lateral(self):
         lateral = tk.Frame(self, bg=LATERAL, width=240)
@@ -358,15 +378,25 @@ class App(ttk.Frame):
         tk.Label(logo, text="Automação\nde Relatórios", bg=LATERAL, fg=BRANCO, justify="left",
                  font=(FONTE, 12, "bold")).pack(side="left", padx=(10, 0))
 
-        for icone, nome in (("⌂", "Início"), ("◷", "Histórico"), ("⚙", "Configurações"),
-                            ("?", "Ajuda")):
-            fundo = LATERAL_ATIVO if nome == "Início" else LATERAL
+        self._nav_widgets = {}
+        itens_menu = (
+            ("▤", "Relatório Mensal"),
+            ("▦", "Relatório Resumido"),
+            ("◷", "Histórico"),
+            ("⚙", "Configurações"),
+            ("?", "Ajuda"),
+        )
+        for icone, nome in itens_menu:
+            fundo = LATERAL
             item = tk.Frame(lateral, bg=fundo, cursor="hand2")
             item.pack(fill="x", padx=14, pady=3)
-            tk.Label(item, text=icone, bg=fundo, fg=BRANCO, width=2, cursor="hand2",
-                     font=(FONTE_SIMBOLOS, 14)).pack(side="left", padx=(12, 6), pady=10)
-            tk.Label(item, text=nome, bg=fundo, fg=BRANCO, cursor="hand2",
-                     font=(FONTE, 11)).pack(side="left")
+            icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO, width=2, cursor="hand2",
+                                 font=(FONTE_SIMBOLOS, 14))
+            icone_lbl.pack(side="left", padx=(12, 6), pady=10)
+            nome_lbl = tk.Label(item, text=nome, bg=fundo, fg=BRANCO, cursor="hand2",
+                                font=(FONTE, 10 if "Relatório" in nome else 11))
+            nome_lbl.pack(side="left")
+            self._nav_widgets[nome] = (item, icone_lbl, nome_lbl)
             for w in (item, *item.winfo_children()):
                 w.bind("<Button-1>", lambda _e, n=nome: self._navegar(n))
 
@@ -377,8 +407,22 @@ class App(ttk.Frame):
     def _navegar(self, nome):
         if nome == "Ajuda":
             messagebox.showinfo(TITULO, TEXTO_AJUDA)
-        elif nome != "Início":
+            return
+        if nome in {"Início", "Relatório Mensal"}:
+            self.tab_resumido.grid_remove()
+            self.tab_mensal.grid()
+            nome_ativo = "Relatório Mensal"
+        elif nome == "Relatório Resumido":
+            self.tab_mensal.grid_remove()
+            self.tab_resumido.grid()
+            nome_ativo = nome
+        else:
             messagebox.showinfo(TITULO, f"A área “{nome}” ainda não está disponível nesta versão.")
+            return
+        for rotulo, widgets in self._nav_widgets.items():
+            fundo = LATERAL_ATIVO if rotulo == nome_ativo else LATERAL
+            for widget in widgets:
+                widget.configure(bg=fundo)
 
     def _montar_cabecalho(self, pagina):
         cab = tk.Frame(pagina, bg=FUNDO)
@@ -397,6 +441,226 @@ class App(ttk.Frame):
                  font=(FONTE, 20, "bold")).pack(anchor="w")
         tk.Label(textos, text="Processamento e atualização de planilhas de forma rápida e segura",
                  bg=FUNDO, fg=CINZA, font=(FONTE, 11)).pack(anchor="w")
+
+    def _montar_pagina_resumido(self, pai):
+        area = AreaRolavel(pai, FUNDO)
+        area.pack(fill="both", expand=True)
+        pagina = tk.Frame(area.conteudo, bg=FUNDO)
+        pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
+        pagina.columnconfigure(0, weight=1)
+        tk.Label(pagina, text="Relatório Resumido", bg=FUNDO, fg=TEXTO,
+                 font=(FONTE, 20, "bold")).grid(row=0, column=0, sticky="w")
+        tk.Label(pagina, text=("Escolha vários clientes. A seleção de um cliente inclui todos os seus "
+                              "contratos; aliases distintos não são unidos por semelhança. A saída é mensal: "
+                              "mantém os cabeçalhos e não leva dados de outros meses."),
+                 bg=FUNDO, fg=CINZA, font=(FONTE, 10), wraplength=850, justify="left"
+                 ).grid(row=1, column=0, sticky="w", pady=(4, 14))
+
+        card, corpo = self._cartao(
+            pagina, "1", "Arquivos de entrada",
+            "A base consolidada e o modelo determinam os campos. Na saída, linhas antigas serão removidas; "
+            "somente a competência atual será gravada abaixo dos cabeçalhos.")
+        card.grid(row=2, column=0, sticky="ew")
+        corpo.columnconfigure(0, weight=1)
+        self._linha_arquivo(corpo, 0, "Base consolidada", "Origem dos dados do relatório resumido",
+                            self.var_resumido_base, self._escolher_resumido_base)
+        self._linha_arquivo(corpo, 1, "Modelo de saída", "Arquivo XLSX canônico do relatório resumido",
+                            self.var_resumido_modelo, self._escolher_resumido_modelo)
+        acoes_arquivos = tk.Frame(corpo, bg=BRANCO)
+        acoes_arquivos.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        self.btn_carregar_clientes_resumido = ttk.Button(
+            acoes_arquivos, text="Carregar clientes", style="Contorno.TButton",
+            command=self._carregar_clientes_resumido)
+        self.btn_carregar_clientes_resumido.pack(side="left", padx=(0, 8))
+        self.btn_validar_resumido = ttk.Button(
+            acoes_arquivos, text="Validar arquivos", style="Primario.TButton",
+            command=self._validar_arquivos_resumido)
+        self.btn_validar_resumido.pack(side="left")
+        self.lbl_validacao_resumido = tk.Label(
+            corpo, textvariable=self.var_validacao_resumido, bg=BRANCO, fg=CINZA,
+            font=(FONTE, 9), anchor="w")
+        self.lbl_validacao_resumido.grid(row=3, column=0, sticky="ew", pady=(5, 0))
+
+        card, corpo = self._cartao(
+            pagina, "2", "Clientes incluídos",
+            "Use as caixas de seleção; selecionar um cliente preserva todos os contratos/plano dele.")
+        card.grid(row=3, column=0, sticky="ew", pady=(16, 0))
+        barra = tk.Frame(corpo, bg=BRANCO)
+        barra.pack(fill="x", pady=(0, 8))
+        self.var_contagem_resumido = tk.StringVar(value="Carregue uma base para listar os clientes.")
+        tk.Label(barra, textvariable=self.var_contagem_resumido, bg=BRANCO, fg=CINZA,
+                 font=(FONTE, 10)).pack(side="left")
+        ttk.Button(barra, text="Selecionar todos", style="Suave.TButton",
+                   command=self._selecionar_todos_resumido).pack(side="right", padx=(8, 0))
+        ttk.Button(barra, text="Limpar", style="Suave.TButton",
+                   command=self._limpar_selecao_resumido).pack(side="right")
+
+        lista = tk.Frame(corpo, bg=BRANCO, highlightthickness=1, highlightbackground=BORDA)
+        lista.pack(fill="both", expand=True)
+        canvas = tk.Canvas(lista, bg=BRANCO, height=280, highlightthickness=0,
+                           yscrollincrement=24)
+        barra_scroll = ttk.Scrollbar(lista, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=barra_scroll.set)
+        barra_scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        self._resumido_canvas = canvas
+        self._resumido_lista = tk.Frame(canvas, bg=BRANCO)
+        self._conectar_scroll_resumido(canvas)
+        self._conectar_scroll_resumido(barra_scroll)
+        self._conectar_scroll_resumido(self._resumido_lista)
+        janela = canvas.create_window((0, 0), window=self._resumido_lista, anchor="nw")
+        self._resumido_lista.bind(
+            "<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(janela, width=e.width))
+
+        self.btn_gerar_resumido = ttk.Button(
+            corpo, text="Gerar relatório (aguardando arquivos para homologação)",
+            state="disabled")
+        self.btn_gerar_resumido.pack(anchor="e", pady=(12, 0))
+        tk.Label(pagina,
+                 text=("A seleção multi-cliente está disponível. A simulação e a gravação permanecerão "
+                       "desativadas até conectar e homologar a base consolidada e o modelo de saída."),
+                 bg=FUNDO, fg=CINZA, font=(FONTE, 9), wraplength=850, justify="left"
+                 ).grid(row=4, column=0, sticky="w", pady=(10, 0))
+
+    def _escolher_resumido_base(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base consolidada do Relatório Resumido",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_resumido_base.set(caminho)
+            self._marcar_validacao_resumido_pendente()
+
+    def _escolher_resumido_modelo(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione o modelo XLSX do Relatório Resumido",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_resumido_modelo.set(caminho)
+            self._marcar_validacao_resumido_pendente()
+
+    def _marcar_validacao_resumido_pendente(self):
+        self.var_validacao_resumido.set("Arquivos alterados; valide novamente.")
+        if hasattr(self, "lbl_validacao_resumido"):
+            self.lbl_validacao_resumido.configure(fg=CINZA)
+
+    def _conectar_scroll_resumido(self, widget):
+        widget.bind("<MouseWheel>", self._rolar_clientes_resumido, add="+")
+        widget.bind("<Button-4>", self._rolar_clientes_resumido, add="+")
+        widget.bind("<Button-5>", self._rolar_clientes_resumido, add="+")
+
+    def _rolar_clientes_resumido(self, evento):
+        if self._resumido_canvas is None:
+            return "break"
+        numero = getattr(evento, "num", None)
+        if numero == 4:
+            unidades = -1
+        elif numero == 5:
+            unidades = 1
+        else:
+            delta = getattr(evento, "delta", 0)
+            unidades = -int(delta / 120) if delta else 0
+            if not unidades and delta:
+                unidades = -1 if delta > 0 else 1
+        if unidades:
+            self._resumido_canvas.yview_scroll(unidades, "units")
+        return "break"
+
+    def _validar_arquivos_resumido(self):
+        base = self.var_resumido_base.get().strip()
+        modelo = self.var_resumido_modelo.get().strip()
+        if not base or not modelo:
+            messagebox.showwarning(
+                TITULO, "Selecione a Base consolidada e o Modelo de saída antes de validar.")
+            return
+        self.var_validacao_resumido.set("Validando a base e o modelo…")
+        self.lbl_validacao_resumido.configure(fg=CINZA)
+
+        def tarefa():
+            try:
+                info = validar_arquivos_resumido(base, modelo)
+                return True, (base, modelo, info)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(tarefa, self._validacao_resumido_concluida,
+                       "Validando os arquivos do Relatório Resumido…")
+
+    def _validacao_resumido_concluida(self, resultado):
+        sucesso, valor = resultado
+        if not sucesso:
+            self.var_validacao_resumido.set("Validação encontrou problemas.")
+            self.lbl_validacao_resumido.configure(fg=VERMELHO)
+            messagebox.showerror(TITULO, f"Validação não aprovada:\n{valor}")
+            return
+        base_validada, modelo_validado, valor = valor
+        if (base_validada != self.var_resumido_base.get().strip()
+                or modelo_validado != self.var_resumido_modelo.get().strip()):
+            self._marcar_validacao_resumido_pendente()
+            return
+        ano, mes = valor["competencia"]
+        texto = (f"Validação aprovada — {valor['linhas']:,} registros, "
+                 f"{valor['clientes']} clientes, competência {mes:02d}/{ano}; "
+                 "abas de destino reconhecidas.")
+        self.var_validacao_resumido.set(texto)
+        self.lbl_validacao_resumido.configure(fg=VERDE)
+        messagebox.showinfo(
+            TITULO,
+            texto + "\n\nEsta verificação confirma leitura e estrutura; a geração ainda aguarda "
+            "a homologação da base/modelo e das regras finais.",
+        )
+
+    def _carregar_clientes_resumido(self):
+        caminho = self.var_resumido_base.get().strip()
+        if not caminho or not Path(caminho).is_file():
+            messagebox.showwarning(TITULO, "Selecione primeiro a base consolidada.")
+            return
+        try:
+            clientes = extrair_clientes(caminho)
+        except ValueError as exc:
+            messagebox.showwarning(TITULO, f"{exc}\nA lista permanece vazia até confirmarmos o layout da base.")
+            return
+        except Exception as exc:
+            messagebox.showerror(TITULO, f"Não foi possível ler a lista de clientes:\n{exc}")
+            return
+        if not clientes:
+            messagebox.showwarning(TITULO, "Nenhum Cliente preenchido foi encontrado na base selecionada.")
+            return
+        for widget in self._resumido_lista.winfo_children():
+            widget.destroy()
+        self._resumido_clientes = dict(sorted(clientes.items(), key=lambda item: item[1].casefold()))
+        self._resumido_vars = {}
+        for chave, rotulo in self._resumido_clientes.items():
+            variavel = tk.BooleanVar(value=False)
+            caixa = tk.Checkbutton(
+                self._resumido_lista, text=rotulo, variable=variavel,
+                bg=BRANCO, fg=TEXTO, activebackground=BRANCO,
+                selectcolor=BRANCO, anchor="w", font=(FONTE, 10),
+                command=self._atualizar_contagem_resumido)
+            caixa.pack(fill="x", anchor="w", padx=12, pady=3)
+            self._conectar_scroll_resumido(caixa)
+            self._resumido_vars[chave] = variavel
+        self._atualizar_contagem_resumido()
+
+    def _atualizar_contagem_resumido(self):
+        total = len(getattr(self, "_resumido_vars", {}))
+        selecionados = sum(bool(var.get()) for var in getattr(self, "_resumido_vars", {}).values())
+        if hasattr(self, "var_contagem_resumido"):
+            self.var_contagem_resumido.set(f"{selecionados} selecionado(s) de {total} cliente(s)")
+
+    def _selecionar_todos_resumido(self):
+        for variavel in self._resumido_vars.values():
+            variavel.set(True)
+        self._atualizar_contagem_resumido()
+
+    def _limpar_selecao_resumido(self):
+        for variavel in self._resumido_vars.values():
+            variavel.set(False)
+        self._atualizar_contagem_resumido()
+
+    def _clientes_selecionados_resumido(self):
+        return tuple(self._resumido_clientes[chave]
+                     for chave, variavel in self._resumido_vars.items() if variavel.get())
 
     @staticmethod
     def _cartao(pai, numero, titulo, subtitulo):
@@ -590,7 +854,7 @@ class App(ttk.Frame):
     def _conectar_observadores(self):
         """Entradas invalidam a validação; cliente/grupo invalidam só a simulação."""
         for variavel in (self.var_relatorio, self.var_origem,
-                         self.var_reclamacoes, self.var_telefonia):
+                         self.var_reclamacoes, self.var_telefonia, self.var_nps):
             variavel.trace_add("write", self._arquivos_alterados)
         for variavel in (self.var_cliente, self.var_grupo):
             variavel.trace_add("write", self._entrada_alterada)
@@ -724,7 +988,11 @@ class App(ttk.Frame):
     def _definir_ocupado(self, ocupado, mensagem=""):
         self._ocupado = ocupado
         estado = "disabled" if ocupado else "normal"
-        for botao in (self.btn_validar, self.btn_simular, self.btn_carregar):
+        botoes = [self.btn_validar, self.btn_simular, self.btn_carregar]
+        botoes.extend(getattr(self, nome) for nome in (
+            "btn_validar_resumido", "btn_carregar_clientes_resumido")
+            if hasattr(self, nome))
+        for botao in botoes:
             botao.configure(state=estado)
         self.raiz.configure(cursor="watch" if ocupado else "")
         if ocupado:
@@ -770,6 +1038,13 @@ class App(ttk.Frame):
             filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
         if caminho:
             self.var_telefonia.set(caminho)
+
+    def _escolher_nps(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base de NPS/CSAT",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_nps.set(caminho)
 
     def _escolher_saida(self):
         selecao = self._selecao_atual()
@@ -835,6 +1110,12 @@ class App(ttk.Frame):
             if extra.get("updates_telefonia"):
                 linhas.append(("sucesso", "Indicadores telefônicos a preencher",
                                len(extra["updates_telefonia"])))
+            nps = extra.get("nps")
+            if nps:
+                linhas.append(("sucesso", "Registros da Base NPS/CSAT", len(nps.registros)))
+                if nps.updates_resumo:
+                    linhas.append(("sucesso", "Indicadores específicos NPS/CSAT",
+                                   len(nps.updates_resumo)))
             if extra.get("avisos"):
                 linhas.append(("aviso", "Avisos das bases adicionais", len(extra["avisos"])))
         for tipo, descricao, qtd in linhas:
@@ -846,7 +1127,8 @@ class App(ttk.Frame):
                 self.var_saida.get().strip() or None)
 
     def _bases_adicionais_atuais(self):
-        return (self.var_reclamacoes.get().strip(), self.var_telefonia.get().strip())
+        return (self.var_reclamacoes.get().strip(), self.var_telefonia.get().strip(),
+                self.var_nps.get().strip())
 
     def _entrada_alterada(self, *_):
         """Cliente/grupo mudou: mantém a validação dos arquivos, invalida a simulação."""
@@ -888,7 +1170,8 @@ class App(ttk.Frame):
         try:
             v = validar(*self._parametros(), somente_leitura=True)
             for rotulo, caminho in (("Reclamações", self.var_reclamacoes.get().strip()),
-                                    ("Telefonia", self.var_telefonia.get().strip())):
+                                    ("Telefonia", self.var_telefonia.get().strip()),
+                                    ("NPS/CSAT", self.var_nps.get().strip())):
                 if caminho and (not Path(caminho).is_file()
                                 or Path(caminho).suffix.lower() not in {".xlsx", ".xlsm", ".xlsb"}):
                     v.erros.append(f"{rotulo}: selecione um arquivo Excel existente (.xlsx, .xlsm ou .xlsb).")
@@ -938,12 +1221,14 @@ class App(ttk.Frame):
             validacao_previa = None
         res = simular(relatorio, origem, saida, selecao=selecao,
                       validacao_previa=validacao_previa)
-        caminho_reclamacoes, caminho_telefonia = adicionais
-        if caminho_reclamacoes or caminho_telefonia:
+        caminhos = tuple(adicionais) + (None, None, None)
+        caminho_reclamacoes, caminho_telefonia, caminho_nps = caminhos[:3]
+        if caminho_reclamacoes or caminho_telefonia or caminho_nps:
             extra = simular_bases_adicionais(
                 relatorio, caminho_reclamacoes or None, caminho_telefonia or None,
-                selecao)
-            extra["paths"] = (caminho_reclamacoes or None, caminho_telefonia or None)
+                selecao, caminho_nps or None)
+            extra["paths"] = (caminho_reclamacoes or None, caminho_telefonia or None,
+                               caminho_nps or None)
             res.bases_adicionais = extra
             res.pendencias.extend(extra.get("pendencias", ()))
             res.avisos.extend(
@@ -966,6 +1251,9 @@ class App(ttk.Frame):
                     + len(res.contatos_ativos))
         extra = getattr(res, "bases_adicionais", None) or {}
         importar += len(extra.get("reclamacoes", ()))
+        nps_extra = extra.get("nps")
+        if nps_extra:
+            importar += len(nps_extra.registros)
         pendencias = len(res.pendencias)
         avisos_validacao = getattr(getattr(res, "validacao", None), "avisos", None) or ()
         avisos = (len(getattr(res, "alertas", None) or ())
@@ -1007,14 +1295,35 @@ class App(ttk.Frame):
             extra = res.bases_adicionais
             texto += ("\n\nBases adicionais — competência inferida pelas datas dos arquivos:\n"
                       f"Reclamações: {len(extra.get('reclamacoes', ())) } registro(s) detalhado(s).\n"
-                      f"Telefonia: {len(extra.get('telefonia', {}))} grupo(s) calculado(s).\n"
-                      "NPS/CSAT: suspenso e não processado nesta versão.")
+                      f"Telefonia: {len(extra.get('telefonia', {}))} grupo(s) calculado(s).")
             for grupo, stats in extra.get("telefonia", {}).items():
                 tme = "—" if stats.get("tme") is None else f"{stats['tme'] * 86400:.1f}s"
                 tma = "—" if stats.get("tma") is None else f"{stats['tma'] * 86400:.1f}s"
                 texto += (f"\n{grupo}: recebidas {stats['recebidas']}, atendidas {stats['atendidas']}, "
                           f"abandonadas {stats['abandonadas']}, atendidas ≤60 s {stats['ate60']}, "
                           f"abandono {stats['abandono']:.1%}, TME {tme}, TMA {tma}.")
+            nps = extra.get("nps")
+            if nps:
+                if nps.registros:
+                    met = nps.metricas
+                    nps_valor = "—" if met.get("nps") is None else f"{met['nps'] * 100:.2f}"
+                    csat_a = "—" if met.get("csat_atendimento") is None else f"{met['csat_atendimento']:.2f}/5"
+                    csat_c = "—" if met.get("csat_credenciado") is None else f"{met['csat_credenciado']:.2f}/5"
+                    retorno = "—" if met.get("taxa_retorno") is None else f"{met['taxa_retorno']:.1%}"
+                    tentativas = met.get("tentativas")
+                    retorno_contagem = (f"{met['respondidas']}/{tentativas:g} tentativa(s)"
+                                        if tentativas is not None else "tentativas indisponíveis")
+                    texto += (f"\nNPS/CSAT: {len(nps.registros)} registro(s) detalhado(s), "
+                              f"competência {nps.mes_nome}/{nps.periodo[0]}, "
+                              f"{met['respondidas']} nota(s) NPS válida(s), NPS {nps_valor}, "
+                              f"retorno estimado {retorno} ({retorno_contagem}), "
+                              f"Atendimento {csat_a}, Credenciado {csat_c}.")
+                    if nps.bloco_resumo:
+                        texto += f"\nBloco NPS específico validado: {nps.bloco_resumo}."
+                elif nps.avisos:
+                    texto += "\nNPS/CSAT: nenhum registro foi aplicado."
+                if nps.exige_confirmacao:
+                    texto += "\nA gravação pedirá confirmação antes de substituir dados NPS existentes do mês."
             if extra.get("avisos"):
                 texto += "\nAvisos: " + " | ".join(extra["avisos"])
         self._mostrar_texto(texto)
@@ -1059,6 +1368,31 @@ class App(ttk.Frame):
         if extra:
             resumo += (f"\n    Base Reclamações: {len(extra.get('reclamacoes', ())) } registro(s)\n"
                        f"    Indicadores de Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s)")
+            nps = extra.get("nps")
+            if nps and nps.registros:
+                resumo += f"\n    Base NPS/CSAT: {len(nps.registros)} registro(s), competência {nps.mes_nome}/{nps.periodo[0]}"
+                if nps.updates_resumo:
+                    resumo += f"\n    Resumo NPS/CSAT: {len(nps.updates_resumo)} célula(s)"
+                if nps.exige_confirmacao:
+                    detalhes = "\n".join(f"  - {item}" for item in nps.conflitos[:6])
+                    if len(nps.conflitos) > 6:
+                        detalhes += f"\n  - … e mais {len(nps.conflitos) - 6} conflito(s)"
+                    substituir = messagebox.askyesno(
+                        TITULO,
+                        "Já existem dados NPS/CSAT para a competência selecionada.\n\n"
+                        f"{detalhes}\n\n"
+                        "Sim: substituir somente as linhas detalhadas e células do mês escolhido; "
+                        "outros meses e blocos Geral/RMS Geral permanecem intactos.\n"
+                        "Não: continuar a gravação sem aplicar NPS/CSAT.",
+                        icon="warning",
+                    )
+                    if substituir:
+                        nps.autorizar_substituicao = True
+                    else:
+                        extra["nps"] = None
+                        extra["avisos"].append(
+                            "NPS/CSAT não aplicado porque a substituição de dados existentes não foi autorizada.")
+                        resumo += "\n    NPS/CSAT: não aplicado (substituição não autorizada)"
             if extra.get("paths"):
                 resumo += "\n\nArquivos adicionais selecionados:"
                 resumo += "\n" + "\n".join(Path(p).name for p in extra["paths"] if p)
@@ -1088,8 +1422,16 @@ class App(ttk.Frame):
         if extra:
             texto += ("\n\nBases adicionais\n"
                       f"Reclamações: {len(extra.get('reclamacoes', ())) } registro(s).\n"
-                      f"Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s) atualizada(s).\n"
-                      "NPS/CSAT: suspenso e não processado nesta versão.")
+                      f"Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s) atualizada(s).")
+            nps = extra.get("nps")
+            if nps and nps.registros:
+                met = nps.metricas
+                retorno = "—" if met.get("taxa_retorno") is None else f"{met['taxa_retorno']:.1%}"
+                tentativas = met.get("tentativas")
+                base_retorno = f"{met['respondidas']}/{tentativas:g}" if tentativas is not None else "tentativas indisponíveis"
+                texto += (f"\nNPS/CSAT: {len(nps.registros)} registro(s) detalhado(s), "
+                          f"competência {nps.mes_nome}/{nps.periodo[0]}, "
+                          f"retorno estimado {retorno} ({base_retorno}).")
         self._mostrar_texto(texto + f"\n\nArquivo criado: {caminho.resolve()}")
         messagebox.showinfo(TITULO, f"Relatório gravado com sucesso:\n{caminho.resolve()}")
 

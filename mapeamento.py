@@ -318,6 +318,26 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Análise e tratativas": "analise_tratativas", "Tratativa": "analise_tratativas",
         "Procedência": "procedencia", "Procedencia": "procedencia",
     },
+    "NPS_BASE": {
+        "Data Pesquisa": "data_pesquisa", "Data da Pesquisa": "data_pesquisa",
+        "Data do Atendimento": "data_atendimento",
+        "Cliente": "cliente", "Contrato": "contrato", "Programa": "contrato",
+        "Plano": "plano", "Especialidade": "especialidade", "Modalidade": "modalidade",
+        "Comparecimento": "comparecimento", "Compareceu ao Atendimento?": "comparecimento",
+        "Nome": "nome", "CPF": "cpf", "NPS": "nps", "Nota NPS": "nps",
+        "Comentário": "comentario", "Comentarios": "comentario",
+        "Atendimento (1-5)": "csat_atendimento", "Satisfação Atendimento": "csat_atendimento",
+        "Satisfação Atendimento (1-5)": "csat_atendimento",
+        "Credenciado (1-5)": "csat_credenciado", "Satisfação Credenciado": "csat_credenciado",
+        "Satisfação Credenciado (1-5)": "csat_credenciado",
+        "Satisfação Telemedicina": "csat_telemedicina",
+        "Satisfação Telemedicina (1-5)": "csat_telemedicina",
+        "Satisfacao Telemedicina (1-5)": "csat_telemedicina",
+        "Comentários": "comentario", "Comentario": "comentario",
+        "Solicitação": "solicitacao", "Número de pesquisas tentadas": "tentativas",
+        "Procedência": "procedencia", "Avaliação e Tratativas": "avaliacao_tratativas",
+        "Origem": "origem",
+    },
 }
 
 MAPA_CABECALHOS_GRAVACAO = {
@@ -374,7 +394,7 @@ class GrupoContrato:
 GRUPOS_POR_CLIENTE = {
     "e+saude": (
         GrupoContrato("PLUGIN", contem=("plugin",)),
-        GrupoContrato("77MED", inicia=("77med",), igual=("ubs digital sao caetano do sul",)),
+        GrupoContrato("77MED", inicia=("77med", "ubs digital sao caetano do sul")),
         GrupoContrato("BENEMED", inicia=("benemed",)),
         GrupoContrato("BOAVI", igual=("boavi",)),
     ),

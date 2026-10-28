@@ -1,7 +1,7 @@
-"""Integração opcional de Reclamações e Telefonia.
+"""Integração opcional de Reclamações, Telefonia e NPS/CSAT.
 
-NPS/CSAT permanece intencionalmente suspenso. Este módulo lê as fontes com
-Calamine e grava somente células/linhas identificadas no XML do XLSX de saída.
+As fontes são lidas com Calamine e a cópia XLSX é atualizada por substituição
+seletiva de XML, preservando estilos e componentes não editados.
 """
 from __future__ import annotations
 
@@ -428,14 +428,18 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
             "% de abandono": "abandono", "% abandono": "abandono",
             "taxa de abandono": "abandono", "percentual de abandono": "abandono",
             "tme": "tme", "tma": "tma",
+            "tmo": "tmo",
             "atendidas <60 seg": "ate60", "atendidas <=60 seg": "ate60",
             "atendidas <60 segundos": "ate60", "atendidas <=60 segundos": "ate60",
+            "atendidas <20": "ate20", "atendidas <=20": "ate20",
+            "atendidas <20 seg": "ate20", "atendidas <=20 seg": "ate20",
+            "atendidas <20 segundos": "ate20", "atendidas <=20 segundos": "ate20",
         }
-        if any("<60" in normalizar(v) for row in matriz for v in row if v):
-            pass
-        elif any("<20" in normalizar(v) for row in matriz for v in row if v):
-            avisos.append("O modelo apresenta 'Atendidas <20'; não foi preenchido com a métrica solicitada '<60 seg'.")
-        else:
+        tem_limite_20 = any("<20" in normalizar(v) or "<=20" in normalizar(v)
+                            for row in matriz for v in row if v)
+        tem_limite_60 = any("<60" in normalizar(v) or "<=60" in normalizar(v)
+                            for row in matriz for v in row if v)
+        if not tem_limite_60 and not tem_limite_20:
             avisos.append("O modelo não possui linha 'Atendidas <60 seg'; essa métrica não foi gravada.")
         for agente, valores in linhas_por_agente.items():
             # Procura bloco de métricas pelo rótulo e pela identificação do agente na seção.
@@ -483,7 +487,7 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
                 row = matriz[r]
                 label = normalizar(row[coluna_rotulo] if coluna_rotulo < len(row) else "")
                 key = metricas.get(label)
-                if key and key in valores:
+                if key and key in valores and valores[key] is not None:
                     coord = f"{get_column_letter(month_col)}{r + 1}"
                     updates.append((alvo, coord, valores[key]))
         # Indicadores consolidados que ficam fora dos blocos de Telefonia:
@@ -587,7 +591,8 @@ def _telefonia(caminho, relatorio, selecao):
         abandon_flag = _indicador_abandono(abandon_value)
         abandoned = (abandon_flag if abandon_flag is not None else
                      any(k in status for k in ("abandon", "desist", "desconect")))
-        rec = grupos.setdefault(grupo, {"total": 0, "abandonadas": 0, "ate60": 0,
+        rec = grupos.setdefault(grupo, {"total": 0, "abandonadas": 0,
+                                        "ate60": 0, "ate20": 0,
                                         "fila": [], "conversa": []})
         rec["total"] += 1
         rec["abandonadas"] += int(abandoned)
@@ -599,6 +604,8 @@ def _telefonia(caminho, relatorio, selecao):
             rec["ate60"] += 1
         elif not abandoned and tme_limiar is None:
             duracoes_ausentes["limiar"] += 1
+        if not abandoned and tme_limiar is not None and tme_limiar <= 20:
+            rec["ate20"] += 1
         if tme is not None:
             rec["fila"].append(tme)
         else:
@@ -626,9 +633,13 @@ def _telefonia(caminho, relatorio, selecao):
             "atendidas": rec["total"] - rec["abandonadas"],
             "abandono": rec["abandonadas"] / rec["total"] if rec["total"] else 0,
             "ate60": rec["ate60"],
+            "ate20": rec["ate20"],
             "tme": (sum(rec["fila"]) / len(rec["fila"]) / 86400) if rec["fila"] else None,
             "tma": (sum(rec["conversa"]) / len(rec["conversa"]) / 86400) if rec["conversa"] else None,
         }
+        rec_out["tmo"] = (rec_out["tme"] + rec_out["tma"]
+                           if rec_out["tme"] is not None and rec_out["tma"] is not None
+                           else None)
         linhas_por_agente[grupo] = rec_out
     if not grupos:
         return {}, [], ["TELEFONIA: nenhum registro correspondeu ao cliente/grupo e mês selecionados."]
@@ -644,12 +655,13 @@ def _telefonia(caminho, relatorio, selecao):
     return linhas_por_agente, updates, avisos
 
 
-def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, selecao):
+def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, selecao,
+                             caminho_nps=None):
     """Lê e valida as bases opcionais; não altera nenhum arquivo."""
     out = {"reclamacoes": [], "telefonia": {}, "updates_telefonia": [],
            "updates_reclamacoes": [],
-           "avisos": [], "pendencias": [], "assinaturas": []}
-    for path in (caminho_reclamacoes, caminho_telefonia):
+           "nps": None, "avisos": [], "pendencias": [], "assinaturas": []}
+    for path in (caminho_reclamacoes, caminho_telefonia, caminho_nps):
         out["assinaturas"].append(_assinatura_arquivo(path) if path else None)
     if caminho_reclamacoes:
         destino = _destino_reclamacoes(relatorio)
@@ -667,6 +679,12 @@ def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, 
         vals, updates, avisos = _telefonia(caminho_telefonia, relatorio, selecao)
         out["telefonia"], out["updates_telefonia"] = vals, updates
         out["avisos"].extend(avisos)
+    if caminho_nps:
+        from bases_nps import simular_nps
+        nps = simular_nps(relatorio, caminho_nps, selecao)
+        out["nps"] = nps
+        out["avisos"].extend(nps.avisos)
+        out["pendencias"].extend(nps.pendencias)
     return out
 
 
@@ -679,9 +697,11 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
            if path and fingerprint):
         raise ErroValidacao(["Uma base adicional foi alterada desde a simulação. Simule novamente."])
     from gravacao import (_mapear_abas, _preparar_estilos_data, _atualizar_planilha,
-                          _xml_ler, _xml_serializar, _atualizar_celula)
+                          _xml_ler, _xml_serializar, _atualizar_celula,
+                          _desanexar_querytables)
     from copy import deepcopy
     substituicoes = {}
+    removidas = set()
     with ZipFile(caminho_saida, "r") as zin:
         abas, epoch = _mapear_abas(zin)
         styles_atualizados, resolver_estilo_data = _preparar_estilos_data(zin)
@@ -741,18 +761,33 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
                 row.extend(same_row)
             _atualizar_celula(cell, valor, epoch, resolver_estilo_data)
             substituicoes[caminho_xml] = _xml_serializar(root, xml)
+        nps = adicional.get("nps")
+        if nps and nps.registros:
+            from bases_nps import _cabecalho_destino, escrever_nps_xml
+            destino_nps, dataframe_nps = _cabecalho_destino(caminho_saida)
+            substituicoes.update(escrever_nps_xml(
+                zin, abas, epoch, resolver_estilo_data, nps, resultado,
+                destino_nps, dataframe_nps))
         if styles_atualizados() is not None:
             substituicoes["xl/styles.xml"] = styles_atualizados()
+        _desanexar_querytables(zin, substituicoes, removidas)
         fd, temp = tempfile.mkstemp(prefix=".bases-", suffix=".xlsx", dir=Path(caminho_saida).parent)
         os.close(fd)
         try:
             with ZipFile(temp, "w") as zout:
                 for entry in zin.infolist():
+                    if entry.filename in removidas:
+                        continue
                     zout.writestr(entry, substituicoes.get(entry.filename, zin.read(entry.filename)))
             with ZipFile(temp) as check:
                 bad = check.testzip()
                 if bad:
                     raise ValueError(f"Saída inválida após integração: {bad}")
+                for nome_xml, conteudo in substituicoes.items():
+                    try:
+                        _xml_ler(conteudo)
+                    except ET.ParseError as exc:
+                        raise ValueError(f"XML inválido em '{nome_xml}' após integração: {exc}") from exc
             # No Windows, não se pode substituir o arquivo enquanto o próprio
             # processo ainda o mantém aberto como ZipFile. Fechamos antes da
             # publicação atômica; o __exit__ subsequente tolera close repetido.
@@ -795,6 +830,7 @@ def gravar_com_bases(caminho_relatorio, caminho_acionamentos, caminho_saida,
                      sobrescrever=False, selecao=selecao, resultado_previo=resultado_previo)
         if adicional:
             aplicar_bases_adicionais(temporario, adicional, res)
+            res.bases_adicionais = adicional
         if saida.exists() and not sobrescrever:
             raise FileExistsError(f"O arquivo de saída já existe: {saida}")
         os.replace(temporario, saida)
