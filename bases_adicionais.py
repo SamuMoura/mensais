@@ -378,7 +378,16 @@ def _resumo_reclamacoes(relatorio, registros, periodo):
             "procedentes": {"reclamacoes procedentes"},
             "improcedentes": {"reclamacoes improcedentes"},
         }
+        aliases_percentuais = {
+            "reclamacoes_pct": {"% reclamacoes", "% de reclamacoes", "percentual de reclamacoes"},
+            "procedentes_pct": {"% reclamacoes procedentes", "% de reclamacoes procedentes"},
+            "improcedentes_pct": {
+                "% reclamacoes de improcedentes", "% reclamacoes improcedentes",
+                "% de reclamacoes improcedentes",
+            },
+        }
         rows = {}
+        rows_percentuais = {}
         for r, row in enumerate(matriz):
             if r == cabecalho:
                 continue
@@ -387,6 +396,9 @@ def _resumo_reclamacoes(relatorio, registros, periodo):
                 for logical, names in aliases.items():
                     if key in names:
                         rows.setdefault(logical, r)
+                for logical, names in aliases_percentuais.items():
+                    if key in names:
+                        rows_percentuais.setdefault(logical, r)
         ausentes = set(aliases) - set(rows)
         if ausentes:
             return [], ["Não foi possível identificar as linhas no resumo de Reclamações: "
@@ -405,6 +417,21 @@ def _resumo_reclamacoes(relatorio, registros, periodo):
         coluna = get_column_letter(col_mes[mes] + 1)
         updates = [(nome, f"{coluna}{rows[key] + 1}", count)
                    for key, count in counts.items()]
+        from gravacao import FormulaExcel
+        formulas_percentuais = {
+            "reclamacoes_pct": ("reclamacoes", False),
+            "procedentes_pct": ("procedentes", True),
+            "improcedentes_pct": ("improcedentes", True),
+        }
+        linha_denominador = rows["acionamentos"] + 1
+        for key, (numerador, parenteses) in formulas_percentuais.items():
+            linha = rows_percentuais.get(key)
+            if linha is None:
+                continue
+            formula = f"{coluna}{rows[numerador] + 1}/{coluna}{linha_denominador}"
+            if parenteses:
+                formula = f"({formula})"
+            updates.append((nome, f"{coluna}{linha + 1}", FormulaExcel(formula)))
         return updates, []
     finally:
         wb.close()
@@ -422,6 +449,22 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
     try:
         matriz = list(linhas_dataframe(ler_aba(wb, alvo)))
         updates, avisos = [], []
+        cabecalhos_mensais = []
+        for idx, row in enumerate(matriz):
+            meses = {numero: coluna + 1 for coluna, valor in enumerate(row)
+                     if (numero := _mes_numero(valor)) is not None}
+            if len(meses) >= 6:
+                cabecalhos_mensais.append((idx, meses))
+
+        def coluna_mes_mais_proxima(linha):
+            numero_mes = _mes_numero(mes_nome)
+            candidatos = [(idx, meses[numero_mes])
+                          for idx, meses in cabecalhos_mensais
+                          if idx < linha and numero_mes in meses]
+            if candidatos:
+                return max(candidatos, key=lambda item: item[0])[1]
+            return None
+
         metricas = {
             "chamadas recebidas": "recebidas", "total de chamadas": "recebidas",
             "chamadas atendidas": "atendidas", "chamadas abandonadas": "abandonadas",
@@ -510,12 +553,13 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
                 valor = indicadores.get(label)
                 if valor is None:
                     continue
-                month_col = None
-                for prev in range(r - 1, max(-1, r - 6), -1):
-                    month_col = next((c + 1 for c, v in enumerate(matriz[prev])
-                                      if normalizar(v) == normalizar(mes_nome)), None)
-                    if month_col:
-                        break
+                month_col = coluna_mes_mais_proxima(r)
+                if month_col is None:
+                    for prev in range(r - 1, max(-1, r - 6), -1):
+                        month_col = next((c + 1 for c, v in enumerate(matriz[prev])
+                                          if normalizar(v) == normalizar(mes_nome)), None)
+                        if month_col:
+                            break
                 if month_col:
                     updates.append((alvo,
                                     f"{get_column_letter(month_col)}{r + 1}", valor))

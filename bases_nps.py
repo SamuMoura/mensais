@@ -42,9 +42,12 @@ _NPS_ALIASES = {
     "comentario": ("comentario", "comentarios", "comentario da nota"),
     "csat_atendimento": (
         "atendimento (1-5)", "atendimento 1-5", "satisfacao atendimento",
+        "satisfacao com atendimento", "satisfacao com o atendimento",
     ),
     "csat_credenciado": (
         "credenciado (1-5)", "credenciado 1-5", "satisfacao credenciado",
+        "satisfacao rede credenciada", "satisfacao com rede credenciada",
+        "satisfacao com a rede credenciada",
     ),
     "origem": ("origem",),
 }
@@ -179,6 +182,8 @@ def _cliente_da_selecao(valor):
 def _cliente_corresponde(selecao, valor):
     chave = _cliente_da_selecao(valor)
     if chave == selecao.cliente:
+        return True
+    if selecao.cliente == "mok" and chave == "mok do brasil":
         return True
     # A fonte pode abreviar o cliente E+ como BENEMED; só aceita esse alias
     # no recorte Benemed e nunca para os outros grupos E+.
@@ -397,6 +402,10 @@ def _eh_benemed(selecao):
     return (normalizar(selecao.cliente) == "benemed"
             or (normalizar(selecao.cliente).replace(" ", "") == "e+saude"
                 and normalizar(selecao.grupo) == "benemed"))
+
+
+def _eh_mok(selecao):
+    return normalizar(selecao.cliente) in {"mok", "mok do brasil"}
 
 
 def _referencias_frequencia(relatorio, periodo, selecao, frequencia_prevista=None):
@@ -835,7 +844,7 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
                                         f"{get_column_letter(csat_col)}{satisfacao_geral + 1}",
                                         formula_excel(
                                             f'IFERROR(AVERAGE({primeira}:{ultima}),"")')))
-                        if normalizar(selecao.cliente) == "mok":
+                        if _eh_mok(selecao):
                             updates.extend(_updates_slas_mok(
                                 relatorio, periodo, aba, nps_row, satisfacao_geral + 1))
             else:
@@ -940,7 +949,7 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     nps_cols = {m.campo_gravacao("NPS_BASE", col) for col in destino.colunas}
     if "plano" in nps_cols and "plano" not in indices:
         resultado.avisos.append("NPS/CSAT: o destino solicita Plano, mas a origem não tem a coluna correspondente; ficará em branco.")
-    if "nome" in nps_cols:
+    if "nome" in nps_cols and not _eh_mok(selecao):
         resultado.avisos.append(
             "NPS/CSAT: Nome permanecerá em branco; CPF e Comentário seguem o mapeamento autorizado para a Base NPS/CSAT.")
 
@@ -1019,7 +1028,8 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
             "especialidade": _valor(row, indices, "especialidade"),
             "modalidade": _valor(row, indices, "modalidade"),
             "comparecimento": _valor(row, indices, "comparecimento"),
-            "nome": None,
+            # O usuário autorizou o preenchimento de Nome exclusivamente no MOK.
+            "nome": _valor(row, indices, "nome") if _eh_mok(selecao) else None,
             "cpf": _valor(row, indices, "cpf"),
             "nps": nps_raw,
             "comentario": _valor(row, indices, "comentario"),
