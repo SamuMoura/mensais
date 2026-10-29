@@ -29,19 +29,22 @@ suficiente. Nesses casos, retorna pendência.
 """
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 import pandas as pd
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import normalizar, vazio
 
 
 # ---------------------------------------------------------------------------
-# Contrato de saída observado no arquivo RelatórioResumidoSetembro2026.xlsx
+# Contrato de saída homologado no modelo canônico do Relatório Resumido.
 
 ATENDIMENTO_COLUNAS = (
     "Data Criação", "Canal Contato", "Cliente", "Cliente Contrato", "Plano",
@@ -82,6 +85,7 @@ CAMPOS_ORIGEM = {
         "tipo registro", "fonte",
     ),
     "data": ("data criação", "data criacao", "data", "data atendimento"),
+    "protocolo": ("protocolo", "número protocolo", "numero protocolo"),
     "canal": ("canal contato", "canal", "meio de contato"),
     "cliente": ("cliente", "nome cliente"),
     "contrato": ("cliente contrato", "contrato", "programa"),
@@ -104,13 +108,23 @@ CAMPOS_ORIGEM = {
     "valor_particular": (
         "valor particular - (confirmado)", "valor particular",
     ),
-    "valor_rede": (
-        "valor redemais - (confirmado)", "valor redemais", "valor rms",
-    ),
+    "valor_rede": ("valor redemais - (confirmado)", "valor redemais",
+                   "valor rede mais", "valor rms"),
     "data_confirmada": ("data - (confirmada)", "data confirmada"),
     "cancelamento_motivo": ("cancelamento motivo", "motivo cancelamento"),
     "data_adesao": ("data adesão", "data adesao"),
 }
+
+# A base homologada distribui as origens por abas. "AGENDAMENTO STATUS REAL"
+# complementa a aba AGENDAMENTO com o estado confirmado pelo CRM e não deve ser
+# importada como uma segunda cópia dos mesmos protocolos.
+ABAS_ORIGEM_DESTINO = {
+    "acionamento": "ATENDIMENTO",
+    "contato ativo e cobranca": "CONTATO ATIVO",
+    "agendamento": "AGENDAMENTO",
+    "telessaude": "TELESSAÚDE",
+}
+ABA_STATUS_REAL = "agendamento status real"
 
 
 def _normalizar_cabecalho(valor: object) -> str:
@@ -180,12 +194,12 @@ def extrair_clientes(caminho) -> dict[str, str]:
 def filtrar_por_clientes(registros: Iterable[Mapping[str, object]], clientes):
     """Filtra somente por Cliente; assim, todos os contratos são preservados.
 
-    ``clientes=None`` deixa os registros sem filtro; uma seleção vazia retorna
-    lista vazia. A semântica do seletor visual para seleção vazia ainda precisa
-    ser confirmada antes de conectar a geração final.
+    Uma seleção vazia ou ausente retorna lista vazia: a tela nunca deve
+    interpretar ausência de caixas marcadas como autorização para gerar para
+    todos os clientes.
     """
     if clientes is None:
-        return list(registros)
+        return []
     selecionados = {normalizar(cliente) for cliente in clientes if normalizar(cliente)}
     if not selecionados:
         return []
@@ -211,6 +225,7 @@ class ResultadoResumido:
     pendencias: list[OcorrenciaResumido] = field(default_factory=list)
     avisos: list[OcorrenciaResumido] = field(default_factory=list)
     total_lido: int = 0
+    competencia: tuple[int, int] | None = None
 
     @property
     def total_saida(self) -> int:
@@ -349,6 +364,135 @@ def validar_competencia(registros: Iterable[Mapping[str, object]]) -> list[str]:
     return []
 
 
+def _cabecalho_aba(wb, aba):
+    previa = ler_aba(wb, aba, nrows=35)
+    for indice, valores in enumerate(linhas_dataframe(previa)):
+        mapa = construir_mapa_colunas(valores)
+        if not validar_mapa(mapa):
+            return indice, mapa, ler_aba(wb, aba)
+    return None, None, None
+
+
+def _valor_linha(row, indice):
+    if indice is None or indice >= len(row):
+        return None
+    valor = row[indice]
+    return None if vazio(valor) else valor
+
+
+def _registro_origem(row, mapa, origem):
+    registro = {campo: _valor_linha(row, indice) for campo, indice in mapa.items()}
+    if origem:
+        registro["origem"] = origem
+    return registro
+
+
+def _chave_protocolo(valor):
+    if vazio(valor):
+        return ""
+    try:
+        numero = float(str(valor).strip())
+        if numero.is_integer():
+            return str(int(numero))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return str(valor).strip().casefold()
+
+
+def _ler_registros_base(caminho_base):
+    """Lê as abas RMS homologadas; a aba de Status Real só atualiza agendamentos."""
+    wb = abrir_excel(caminho_base)
+    try:
+        por_nome = {normalizar(aba): aba for aba in wb.sheet_names}
+        conhecidas = set(ABAS_ORIGEM_DESTINO).intersection(por_nome)
+        registros = []
+        abas_lidas = []
+
+        if conhecidas:
+            faltantes = set(ABAS_ORIGEM_DESTINO) - set(por_nome)
+            if faltantes:
+                nomes = ", ".join(sorted(faltantes))
+                raise ValueError(
+                    "A base consolidada está incompleta; abas de origem ausentes: "
+                    f"{nomes}.")
+            por_destino = {}
+            for nome_normalizado, destino in ABAS_ORIGEM_DESTINO.items():
+                aba = por_nome[nome_normalizado]
+                cabecalho, mapa, dataframe = _cabecalho_aba(wb, aba)
+                if cabecalho is None:
+                    raise ValueError(
+                        f"A aba de origem '{aba}' não possui Data, Cliente, Contrato, Plano e Status reconhecíveis.")
+                linhas = list(linhas_dataframe(dataframe))
+                atuais = []
+                for indice, row in enumerate(linhas):
+                    if indice <= cabecalho or not any(not vazio(v) for v in row):
+                        continue
+                    atuais.append(_registro_origem(row, mapa, destino))
+                por_destino[destino] = atuais
+                abas_lidas.append(aba)
+
+            # A aba STATUS REAL tem os mesmos protocolos da origem principal,
+            # com estados atualizados. Aplicamos o status por Protocolo e só
+            # acrescentamos registros que existam exclusivamente nela.
+            aba_status = por_nome.get(ABA_STATUS_REAL)
+            if aba_status:
+                cabecalho, mapa, dataframe = _cabecalho_aba(wb, aba_status)
+                if cabecalho is None or "protocolo" not in mapa or "status" not in mapa:
+                    raise ValueError(
+                        f"A aba '{aba_status}' precisa conter Protocolo e Status reconhecíveis.")
+                linhas = list(linhas_dataframe(dataframe))
+                complementos = []
+                for indice, row in enumerate(linhas):
+                    if indice <= cabecalho or not any(not vazio(v) for v in row):
+                        continue
+                    complementos.append(_registro_origem(row, mapa, "AGENDAMENTO"))
+                principais = por_destino["AGENDAMENTO"]
+                protocolos_principais = {
+                    _chave_protocolo(registro.get("protocolo"))
+                    for registro in principais if _chave_protocolo(registro.get("protocolo"))
+                }
+                status_por_protocolo = {}
+                unicos_suplementares = {}
+                for registro in complementos:
+                    chave = _chave_protocolo(registro.get("protocolo"))
+                    if not chave:
+                        continue
+                    if not vazio(registro.get("status")):
+                        status_por_protocolo[chave] = registro["status"]
+                    unicos_suplementares.setdefault(chave, registro)
+                for registro in principais:
+                    chave = _chave_protocolo(registro.get("protocolo"))
+                    if chave in status_por_protocolo:
+                        registro["status"] = status_por_protocolo[chave]
+                for chave, registro in unicos_suplementares.items():
+                    if chave not in protocolos_principais:
+                        principais.append(registro)
+                abas_lidas.append(aba_status)
+
+            for destino in DESTINOS:
+                registros.extend(por_destino.get(destino, ()))
+            return registros, tuple(abas_lidas)
+
+        # Compatibilidade com fontes consolidadas em uma única aba, nas quais
+        # a coluna Origem/Tipo Solicitação identifica o destino.
+        for aba in wb.sheet_names:
+            cabecalho, mapa, dataframe = _cabecalho_aba(wb, aba)
+            if cabecalho is None:
+                continue
+            linhas = list(linhas_dataframe(dataframe))
+            for indice, row in enumerate(linhas):
+                if indice <= cabecalho or not any(not vazio(v) for v in row):
+                    continue
+                registros.append(_registro_origem(row, mapa, None))
+            abas_lidas.append(aba)
+        if not registros:
+            raise ValueError(
+                "A base não contém abas reconhecíveis com Data, Cliente, Contrato, Plano e Status.")
+        return registros, tuple(abas_lidas)
+    finally:
+        wb.close()
+
+
 def validar_arquivos_resumido(caminho_base, caminho_modelo) -> dict:
     """Valida a base mensal e o modelo sem gravar nem alterar nenhum arquivo."""
     base = Path(caminho_base).expanduser()
@@ -360,49 +504,19 @@ def validar_arquivos_resumido(caminho_base, caminho_modelo) -> dict:
     if base.resolve() == modelo.resolve():
         raise ValueError("A base consolidada e o modelo precisam ser arquivos diferentes.")
 
+    registros, abas_origem = _ler_registros_base(base)
     clientes = {}
     datas = []
-    linhas = 0
-    abas_origem = []
-    wb = abrir_excel(base)
-    try:
-        for aba in wb.sheet_names:
-            previa = ler_aba(wb, aba, nrows=35)
-            cabecalho = None
-            mapa = None
-            for indice, valores in enumerate(linhas_dataframe(previa)):
-                candidato = construir_mapa_colunas(valores)
-                if not validar_mapa(candidato):
-                    cabecalho, mapa = indice, candidato
-                    break
-            if cabecalho is None:
-                continue
-
-            abas_origem.append(aba)
-            dataframe = ler_aba(wb, aba)
-            indices = (mapa["data"], mapa["cliente"])
-            for indice, registro in enumerate(linhas_dataframe(dataframe)):
-                if indice <= cabecalho or not any(not vazio(valor) for valor in registro):
-                    continue
-                linhas += 1
-                for coluna in indices:
-                    if coluna >= len(registro):
-                        continue
-                    valor = registro[coluna]
-                    if vazio(valor):
-                        continue
-                    if coluna == mapa["data"]:
-                        datas.append(valor)
-                    elif coluna == mapa["cliente"]:
-                        chave = normalizar(valor)
-                        if chave:
-                            clientes.setdefault(chave, str(valor).strip())
-    finally:
-        wb.close()
-
-    if not abas_origem:
-        raise ValueError(
-            "A base não contém abas com os campos Data, Cliente, Contrato, Plano e Status.")
+    linhas = len(registros)
+    for registro in registros:
+        valor_data = registro.get("data")
+        valor_cliente = registro.get("cliente")
+        if not vazio(valor_data):
+            datas.append(valor_data)
+        if not vazio(valor_cliente):
+            chave = normalizar(valor_cliente)
+            if chave:
+                clientes.setdefault(chave, str(valor_cliente).strip())
     if not linhas or not clientes:
         raise ValueError("A base não contém registros válidos com Cliente preenchido.")
     competencias = {_competencia_data(data) for data in datas}
@@ -459,11 +573,114 @@ def validar_arquivos_resumido(caminho_base, caminho_modelo) -> dict:
     }
 
 
+def simular_arquivos_resumido(caminho_base, caminho_modelo, clientes):
+    """Valida e monta a prévia exclusivamente para a seleção informada."""
+    if not clientes:
+        raise ValueError("Nenhum cliente selecionado; nenhum relatório será gerado.")
+    info = validar_arquivos_resumido(caminho_base, caminho_modelo)
+    registros, _ = _ler_registros_base(caminho_base)
+    selecionados = filtrar_por_clientes(registros, clientes)
+    if not selecionados:
+        raise ValueError("A seleção não corresponde a nenhum Cliente preenchido na base.")
+    resultado = simular_registros(selecionados)
+    resultado.competencia = info["competencia"]
+    return resultado
+
+
+def gravar_relatorio_resumido(caminho_base, caminho_modelo, caminho_saida, clientes):
+    """Grava uma nova cópia XLSX com cabeçalhos e somente os clientes selecionados."""
+    saida = Path(caminho_saida).expanduser()
+    base = Path(caminho_base).expanduser().resolve()
+    modelo = Path(caminho_modelo).expanduser().resolve()
+    if not clientes:
+        raise ValueError("Nenhum cliente selecionado; nenhum relatório será gerado.")
+    if saida.suffix.casefold() != ".xlsx":
+        raise ValueError("A saída do Relatório Resumido deve ser um arquivo .xlsx.")
+    if saida.resolve() in {base, modelo}:
+        raise ValueError("A saída deve ser uma nova cópia, diferente da base e do modelo.")
+
+    resultado = simular_arquivos_resumido(caminho_base, caminho_modelo, clientes)
+    wb = load_workbook(modelo)
+    aliases_destino = {
+        "ATENDIMENTO": {"atendimento", "atendimentos"},
+        "CONTATO ATIVO": {"contato ativo", "contatos ativos"},
+        "AGENDAMENTO": {"agendamento", "agendamentos"},
+        "TELESSAÚDE": {"telessaude", "teleconsulta", "teleconsultas"},
+    }
+    por_nome = {normalizar(ws.title): ws for ws in wb.worksheets}
+    try:
+        for destino, cabecalhos_esperados in DESTINOS.items():
+            ws = next((por_nome[nome] for nome in aliases_destino[destino]
+                       if nome in por_nome), None)
+            if ws is None:
+                raise ValueError(f"A aba de destino '{destino}' não existe no modelo XLSX.")
+            cabecalhos = [celula.value for celula in ws[1]]
+            indices = {normalizar(valor): indice + 1
+                       for indice, valor in enumerate(cabecalhos)
+                       if not vazio(valor)}
+            esperados = {normalizar(valor) for valor in cabecalhos_esperados}
+            if not esperados <= set(indices):
+                raise ValueError(f"Os cabeçalhos da aba '{destino}' não correspondem ao modelo canônico.")
+
+            estilos_dados = []
+            altura_dados = None
+            if ws.max_row >= 2:
+                estilos_dados = [copy(ws.cell(2, col)._style)
+                                 for col in range(1, len(cabecalhos) + 1)]
+                altura_dados = ws.row_dimensions[2].height
+            if ws.max_row > 1:
+                ws.delete_rows(2, ws.max_row - 1)
+
+            linha = 2
+            for registro in resultado.linhas[destino]:
+                valores = {normalizar(chave): valor for chave, valor in registro.items()}
+                for coluna, cabecalho in enumerate(cabecalhos, 1):
+                    celula = ws.cell(linha, coluna)
+                    celula.value = valores.get(normalizar(cabecalho))
+                    if estilos_dados:
+                        celula._style = copy(estilos_dados[coluna - 1])
+                if altura_dados is not None:
+                    ws.row_dimensions[linha].height = altura_dados
+                linha += 1
+
+            ultima = max(1, linha - 1)
+            ultima_coluna = get_column_letter(len(cabecalhos))
+            ws.auto_filter.ref = f"A1:{ultima_coluna}{ultima}"
+
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(saida)
+    finally:
+        wb.close()
+
+    # Verificação pós-gravação: quatro abas, cabeçalhos preservados e contagens
+    # iguais às da simulação. Nenhum dado de mês anterior pode permanecer.
+    verificado = load_workbook(saida, read_only=True, data_only=False)
+    try:
+        for destino, cabecalhos_esperados in DESTINOS.items():
+            ws = next((planilha for planilha in verificado.worksheets
+                       if normalizar(planilha.title) in aliases_destino[destino]), None)
+            if ws is None:
+                raise ValueError(f"A verificação da saída não encontrou a aba '{destino}'.")
+            cabecalhos = [celula.value for celula in next(
+                ws.iter_rows(min_row=1, max_row=1, values_only=False))]
+            if not {normalizar(valor) for valor in cabecalhos_esperados} <= {
+                    normalizar(valor) for valor in cabecalhos if not vazio(valor)}:
+                raise ValueError(f"A saída não preservou os cabeçalhos da aba '{destino}'.")
+            linhas_saida = sum(1 for row in ws.iter_rows(min_row=2, values_only=True)
+                               if any(not vazio(valor) for valor in row))
+            if linhas_saida != len(resultado.linhas[destino]):
+                raise ValueError(f"A contagem gravada na aba '{destino}' não confere com a simulação.")
+    finally:
+        verificado.close()
+    return resultado
+
+
 __all__ = [
     "ATENDIMENTO_COLUNAS", "CONTATO_ATIVO_COLUNAS", "AGENDAMENTO_COLUNAS",
     "TELESSAÚDE_COLUNAS", "DESTINOS", "CAMPOS_ORIGEM", "construir_mapa_colunas",
     "validar_mapa", "extrair_clientes", "filtrar_por_clientes",
     "ResultadoResumido", "OcorrenciaResumido",
     "classificar_registro", "simular_registros", "validar_competencia",
-    "validar_arquivos_resumido",
+    "validar_arquivos_resumido", "simular_arquivos_resumido",
+    "gravar_relatorio_resumido",
 ]

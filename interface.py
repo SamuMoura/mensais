@@ -12,7 +12,10 @@ import mapeamento as m
 from filtro import Selecao, catalogar, grupos_do_cliente
 from bases_adicionais import gravar_com_bases, simular_bases_adicionais
 from processamento import ErroValidacao, Ocorrencia, formatar_resumo, simular
-from relatorio_resumido import extrair_clientes, validar_arquivos_resumido
+from relatorio_resumido import (
+    DESTINOS as DESTINOS_RESUMIDO, extrair_clientes,
+    gravar_relatorio_resumido, validar_arquivos_resumido,
+)
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
@@ -266,6 +269,9 @@ class App(ttk.Frame):
         self.var_resumido_base = tk.StringVar()
         self.var_resumido_modelo = tk.StringVar()
         self.var_validacao_resumido = tk.StringVar(value="Arquivos ainda não validados.")
+        self._resumido_validado = False
+        self._resumido_snapshot = None
+        self._resumido_info = None
         self._resumido_clientes = {}
         self._resumido_vars = {}
         self._resumido_lista = None
@@ -514,12 +520,13 @@ class App(ttk.Frame):
         canvas.bind("<Configure>", lambda e: canvas.itemconfigure(janela, width=e.width))
 
         self.btn_gerar_resumido = ttk.Button(
-            corpo, text="Gerar relatório (aguardando arquivos para homologação)",
-            state="disabled")
+            corpo, text="Gerar relatório", state="disabled",
+            command=self._gerar_relatorio_resumido)
         self.btn_gerar_resumido.pack(anchor="e", pady=(12, 0))
         tk.Label(pagina,
-                 text=("A seleção multi-cliente está disponível. A simulação e a gravação permanecerão "
-                       "desativadas até conectar e homologar a base consolidada e o modelo de saída."),
+                 text=("A saída mantém somente os cabeçalhos do modelo e os dados da competência atual. "
+                       "É necessário validar os arquivos e marcar ao menos um cliente; seleção vazia "
+                       "não gera relatório."),
                  bg=FUNDO, fg=CINZA, font=(FONTE, 9), wraplength=850, justify="left"
                  ).grid(row=4, column=0, sticky="w", pady=(10, 0))
 
@@ -540,9 +547,47 @@ class App(ttk.Frame):
             self._marcar_validacao_resumido_pendente()
 
     def _marcar_validacao_resumido_pendente(self):
+        self._resumido_validado = False
+        self._resumido_snapshot = None
+        self._resumido_info = None
         self.var_validacao_resumido.set("Arquivos alterados; valide novamente.")
         if hasattr(self, "lbl_validacao_resumido"):
             self.lbl_validacao_resumido.configure(fg=CINZA)
+        self._atualizar_botao_gerar_resumido()
+
+    def _base_resumido_alterada(self, *_):
+        self._marcar_validacao_resumido_pendente()
+        self._resumido_clientes = {}
+        self._resumido_vars = {}
+        if self._resumido_lista is not None:
+            for widget in self._resumido_lista.winfo_children():
+                widget.destroy()
+        if hasattr(self, "var_contagem_resumido"):
+            self.var_contagem_resumido.set("Carregue a base para listar os clientes.")
+
+    def _modelo_resumido_alterado(self, *_):
+        self._marcar_validacao_resumido_pendente()
+
+    def _assinatura_arquivos_resumido(self):
+        caminhos = (self.var_resumido_base.get().strip(),
+                    self.var_resumido_modelo.get().strip())
+        if not all(caminhos):
+            return None
+        try:
+            return tuple((str(Path(c).resolve()), Path(c).stat().st_size,
+                          Path(c).stat().st_mtime_ns) for c in caminhos)
+        except OSError:
+            return None
+
+    def _atualizar_botao_gerar_resumido(self):
+        if not hasattr(self, "btn_gerar_resumido"):
+            return
+        assinatura_atual = self._assinatura_arquivos_resumido()
+        tem_cliente = any(var.get() for var in getattr(self, "_resumido_vars", {}).values())
+        habilitado = (self._resumido_validado and self._resumido_snapshot is not None
+                      and assinatura_atual == self._resumido_snapshot and tem_cliente
+                      and not self._ocupado)
+        self.btn_gerar_resumido.configure(state="normal" if habilitado else "disabled")
 
     def _conectar_scroll_resumido(self, widget):
         widget.bind("<MouseWheel>", self._rolar_clientes_resumido, add="+")
@@ -573,6 +618,9 @@ class App(ttk.Frame):
             messagebox.showwarning(
                 TITULO, "Selecione a Base consolidada e o Modelo de saída antes de validar.")
             return
+        self._resumido_validado = False
+        self._resumido_snapshot = None
+        self._atualizar_botao_gerar_resumido()
         self.var_validacao_resumido.set("Validando a base e o modelo…")
         self.lbl_validacao_resumido.configure(fg=CINZA)
 
@@ -589,8 +637,11 @@ class App(ttk.Frame):
     def _validacao_resumido_concluida(self, resultado):
         sucesso, valor = resultado
         if not sucesso:
+            self._resumido_validado = False
+            self._resumido_snapshot = None
             self.var_validacao_resumido.set("Validação encontrou problemas.")
             self.lbl_validacao_resumido.configure(fg=VERMELHO)
+            self._atualizar_botao_gerar_resumido()
             messagebox.showerror(TITULO, f"Validação não aprovada:\n{valor}")
             return
         base_validada, modelo_validado, valor = valor
@@ -602,12 +653,16 @@ class App(ttk.Frame):
         texto = (f"Validação aprovada — {valor['linhas']:,} registros, "
                  f"{valor['clientes']} clientes, competência {mes:02d}/{ano}; "
                  "abas de destino reconhecidas.")
+        self._resumido_validado = True
+        self._resumido_info = valor
+        self._resumido_snapshot = self._assinatura_arquivos_resumido()
         self.var_validacao_resumido.set(texto)
         self.lbl_validacao_resumido.configure(fg=VERDE)
+        self._atualizar_botao_gerar_resumido()
         messagebox.showinfo(
             TITULO,
-            texto + "\n\nEsta verificação confirma leitura e estrutura; a geração ainda aguarda "
-            "a homologação da base/modelo e das regras finais.",
+            texto + "\n\nMarque um ou mais clientes para habilitar a geração. "
+            "Sem clientes marcados, nenhum arquivo será criado.",
         )
 
     def _carregar_clientes_resumido(self):
@@ -647,6 +702,7 @@ class App(ttk.Frame):
         selecionados = sum(bool(var.get()) for var in getattr(self, "_resumido_vars", {}).values())
         if hasattr(self, "var_contagem_resumido"):
             self.var_contagem_resumido.set(f"{selecionados} selecionado(s) de {total} cliente(s)")
+        self._atualizar_botao_gerar_resumido()
 
     def _selecionar_todos_resumido(self):
         for variavel in self._resumido_vars.values():
@@ -661,6 +717,66 @@ class App(ttk.Frame):
     def _clientes_selecionados_resumido(self):
         return tuple(self._resumido_clientes[chave]
                      for chave, variavel in self._resumido_vars.items() if variavel.get())
+
+    def _gerar_relatorio_resumido(self):
+        clientes = self._clientes_selecionados_resumido()
+        if not clientes:
+            messagebox.showinfo(
+                TITULO, "Nenhum cliente selecionado; nenhum arquivo será gerado.")
+            return
+        if not self._resumido_validado or (
+                self._assinatura_arquivos_resumido() != self._resumido_snapshot):
+            messagebox.showwarning(
+                TITULO, "Valide novamente a Base consolidada e o Modelo antes de gerar.")
+            self._marcar_validacao_resumido_pendente()
+            return
+
+        base = self.var_resumido_base.get().strip()
+        modelo = self.var_resumido_modelo.get().strip()
+        ano, mes = self._resumido_info["competencia"]
+        sugestao = f"Relatório Resumido {mes:02d}-{ano}.xlsx"
+        caminho_saida = filedialog.asksaveasfilename(
+            title="Salvar nova cópia do Relatório Resumido",
+            initialdir=str(Path(modelo).expanduser().parent),
+            initialfile=sugestao, defaultextension=".xlsx",
+            filetypes=[("Pasta de trabalho Excel", "*.xlsx")])
+        if not caminho_saida:
+            return
+
+        def tarefa():
+            try:
+                plano = gravar_relatorio_resumido(
+                    base, modelo, caminho_saida, clientes)
+                return True, (caminho_saida, plano)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(
+            tarefa, self._geracao_resumido_concluida,
+            "Gerando o Relatório Resumido…")
+
+    def _geracao_resumido_concluida(self, resultado):
+        sucesso, valor = resultado
+        if not sucesso:
+            self.var_validacao_resumido.set("Geração não concluída.")
+            self.lbl_validacao_resumido.configure(fg=VERMELHO)
+            messagebox.showerror(TITULO, f"Não foi possível gerar o relatório:\n{valor}")
+            return
+        caminho, plano = valor
+        ano, mes = plano.competencia
+        por_aba = "\n".join(
+            f"• {aba}: {len(plano.linhas[aba]):,} registro(s)"
+            for aba in DESTINOS_RESUMIDO
+        )
+        texto = (f"Relatório Resumido gerado para {mes:02d}/{ano}: "
+                 f"{plano.total_saida:,} registro(s).\n{por_aba}\n\n"
+                 f"Arquivo: {caminho}")
+        if plano.pendencias:
+            texto += f"\n\nPendências para revisão: {len(plano.pendencias)}."
+        self.var_validacao_resumido.set(
+            f"Geração concluída — {plano.total_saida:,} registros em {Path(caminho).name}.")
+        self.lbl_validacao_resumido.configure(fg=VERDE)
+        messagebox.showinfo(TITULO, texto)
 
     @staticmethod
     def _cartao(pai, numero, titulo, subtitulo):
@@ -860,6 +976,8 @@ class App(ttk.Frame):
             variavel.trace_add("write", self._entrada_alterada)
         self.var_saida.trace_add("write", self._saida_alterada)
         self.var_origem.trace_add("write", self._origem_alterada)
+        self.var_resumido_base.trace_add("write", self._base_resumido_alterada)
+        self.var_resumido_modelo.trace_add("write", self._modelo_resumido_alterado)
 
     def _saida_alterada(self, *_):
         """Atualiza a habilitação de gravação sem invalidar a simulação válida."""
@@ -994,10 +1112,13 @@ class App(ttk.Frame):
             if hasattr(self, nome))
         for botao in botoes:
             botao.configure(state=estado)
+        if hasattr(self, "btn_gerar_resumido"):
+            self.btn_gerar_resumido.configure(state="disabled")
         self.raiz.configure(cursor="watch" if ocupado else "")
         if ocupado:
             self.lbl_cliente_info.configure(text=mensagem)
         self._atualizar_botao_gravar()
+        self._atualizar_botao_gerar_resumido()
 
     def _tratar_erro(self, exc):
         self._resultado_pronto = False
@@ -1226,7 +1347,7 @@ class App(ttk.Frame):
         if caminho_reclamacoes or caminho_telefonia or caminho_nps:
             extra = simular_bases_adicionais(
                 relatorio, caminho_reclamacoes or None, caminho_telefonia or None,
-                selecao, caminho_nps or None)
+                selecao, caminho_nps or None, resultado_principal=res)
             extra["paths"] = (caminho_reclamacoes or None, caminho_telefonia or None,
                                caminho_nps or None)
             res.bases_adicionais = extra

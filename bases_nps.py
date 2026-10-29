@@ -332,9 +332,11 @@ def _token_bloco(selecao):
     if selecao.grupo:
         return "".join(ch for ch in normalizar(selecao.grupo) if ch.isalnum())
     return {
+        "benemed": "benemed",
         "marisa": "marisa",
         "supermercado lopes": "lopes",
         "vc pode": "vcpode",
+        "mok": "mok",
         "mok do brasil": "mok",
     }.get(selecao.cliente, "")
 
@@ -391,17 +393,35 @@ def _numero(valor):
     return numero if math.isfinite(numero) else None
 
 
-def _referencias_frequencia(relatorio, periodo, selecao):
+def _eh_benemed(selecao):
+    return (normalizar(selecao.cliente) == "benemed"
+            or (normalizar(selecao.cliente).replace(" ", "") == "e+saude"
+                and normalizar(selecao.grupo) == "benemed"))
+
+
+def _referencias_frequencia(relatorio, periodo, selecao, frequencia_prevista=None):
     """Lê denominadores históricos mensais para identificar blocos não gerais."""
     eplus_77med = (selecao.cliente == "e+saude"
                    and normalizar(selecao.grupo) == "77med")
     wb = abrir_excel(relatorio)
     referencias = {}
     try:
-        for aba in wb.sheet_names:
-            nome = normalizar(aba)
-            if "frequencia" not in nome:
-                continue
+        abas_frequencia = [aba for aba in wb.sheet_names
+                           if "frequencia" in normalizar(aba)]
+        if eplus_77med:
+            preferidas = [aba for aba in abas_frequencia
+                          if normalizar(aba).lstrip("% ").strip() == "frequencia de uso"]
+        elif normalizar(selecao.cliente) in {"santander", "mok"}:
+            preferidas = [aba for aba in abas_frequencia
+                          if "frequencia servico" in normalizar(aba)]
+        else:
+            preferidas = [aba for aba in abas_frequencia
+                          if "frequencia de uso" in normalizar(aba)]
+        # Alguns templates (como Marisa) só possuem a aba de Frequência Serviço.
+        # Nesses casos, usa-se a única fonte disponível em vez de deixar o mês sem denominador.
+        if preferidas:
+            abas_frequencia = preferidas
+        for aba in abas_frequencia:
             matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba, nrows=100))]
             meses = next((_meses_linha(row) for row in matriz
                           if len(_meses_linha(row)) >= 6), {})
@@ -437,6 +457,28 @@ def _referencias_frequencia(relatorio, periodo, selecao):
                             break
     finally:
         wb.close()
+    # A prévia principal já sabe quais registros entrarão em Frequência. Use o
+    # Total Geral que será efetivamente gravado para a competência atual, em vez
+    # de depender de uma célula vazia/cache desatualizado do modelo original.
+    prevista = frequencia_prevista or {}
+    if eplus_77med:
+        valor_previsto = (prevista.get("total_77med_por_mes", {})
+                          .get(periodo[1]))
+        metodo = "Orientação Saúde + Teleconsultas (simulação)"
+    else:
+        por_grupo = prevista.get("total_geral_por_mes_por_grupo", {})
+        grupo = "ubs" if normalizar(selecao.grupo) == "ubs" else "padrao"
+        valor_previsto = por_grupo.get(grupo, {}).get(periodo[1])
+        if valor_previsto is None:
+            valor_previsto = prevista.get("total_geral_por_mes", {}).get(periodo[1])
+        metodo = "Total Geral (simulação)"
+    valor_previsto = _numero(valor_previsto)
+    if valor_previsto is not None and valor_previsto > 0:
+        referencias[periodo[1]] = [{
+            "valor": valor_previsto,
+            "aba": "Frequência prevista para a saída",
+            "metodo": metodo,
+        }]
     return referencias
 
 
@@ -452,9 +494,10 @@ def _bloco_eh_geral(matriz, header_idx):
     return False
 
 
-def _selecionar_bloco_nps(relatorio, selecao, periodo):
+def _selecionar_bloco_nps(relatorio, selecao, periodo, frequencia_prevista=None):
     """Escolhe um único bloco cujo volume de tentativas corresponde à Frequência."""
-    referencias = _referencias_frequencia(relatorio, periodo, selecao)
+    referencias = _referencias_frequencia(
+        relatorio, periodo, selecao, frequencia_prevista=frequencia_prevista)
     e_santander = selecao.cliente == "santander"
     wb = abrir_excel(relatorio)
     candidatos = []
@@ -541,11 +584,17 @@ def _selecionar_bloco_nps(relatorio, selecao, periodo):
         wb.close()
 
     elegiveis = []
+    tag = _token_bloco(selecao)
     for bloco in candidatos:
         if e_santander:
             if (bloco["tentativas"] is not None or bloco["referencia"] is not None
                     or bloco["referencia_evidencia"] is not None):
                 elegiveis.append(bloco)
+        elif tag and tag in _compacto(bloco["contexto"]):
+            # O nome explícito do cliente no bloco é uma identificação mais
+            # forte que a semelhança aproximada de contagens. A tolerância de
+            # 5% continua como fallback para modelos sem rótulo específico.
+            elegiveis.append(bloco)
         elif bloco["diferenca"] is not None and bloco["diferenca"] <= 0.05:
             elegiveis.append(bloco)
     if len(elegiveis) > 1:
@@ -553,13 +602,20 @@ def _selecionar_bloco_nps(relatorio, selecao, periodo):
             # Santander tem uma única seção mensal; se aparecer mais de uma,
             # não escolhemos silenciosamente entre blocos concorrentes.
             return None, "NPS/CSAT: Santander foi autorizado como similar, mas há mais de um bloco não geral; nenhum será alterado."
-        melhor = min(bloco["diferenca"] for bloco in elegiveis)
-        melhores = [bloco for bloco in elegiveis
-                    if abs(bloco["diferenca"] - melhor) < 1e-9]
-        tag = _token_bloco(selecao)
-        tagged = [bloco for bloco in melhores
+        tagged = [bloco for bloco in elegiveis
                   if tag and tag in _compacto(bloco["contexto"])]
-        elegiveis = tagged if len(tagged) == 1 else melhores
+        if len(tagged) == 1:
+            return tagged[0], ""
+        if tagged:
+            elegiveis = tagged
+        com_diferenca = [bloco for bloco in elegiveis
+                         if bloco["diferenca"] is not None]
+        if not com_diferenca:
+            return None, "NPS/CSAT: mais de um bloco específico foi identificado; o resumo permanece manual por segurança."
+        melhor = min(bloco["diferenca"] for bloco in com_diferenca)
+        melhores = [bloco for bloco in com_diferenca
+                    if abs(bloco["diferenca"] - melhor) < 1e-9]
+        elegiveis = melhores
     if len(elegiveis) == 1:
         return elegiveis[0], ""
     if not candidatos:
@@ -569,6 +625,100 @@ def _selecionar_bloco_nps(relatorio, selecao, periodo):
     if not referencias:
         return None, "NPS/CSAT: não foi possível ler o denominador da Frequência; o bloco Geral não será alterado."
     return None, "NPS/CSAT: tentativas não compatíveis com a Frequência do mês dentro do limite de 5%; o resumo Geral permanece manual."
+
+
+def _rotulo_primeira_coluna(row):
+    return normalizar(next((valor for valor in row[:3] if not _vazio(valor)), ""))
+
+
+def _updates_indicadores_benemed(relatorio, periodo):
+    """Reaplica, só na competência atual, os vínculos mensais do modelo Benemed."""
+    wb = abrir_excel(relatorio)
+    try:
+        aba = next((nome for nome in wb.sheet_names
+                    if "indicadores mensais" in normalizar(nome)), None)
+        if not aba:
+            return []
+        matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
+    finally:
+        wb.close()
+    header = next(((_meses_linha(row), idx) for idx, row in enumerate(matriz)
+                   if len(_meses_linha(row)) >= 6), None)
+    if not header:
+        return []
+    meses, _header_idx = header
+    coluna_mes = meses.get(periodo[1])
+    if not coluna_mes:
+        return []
+    col = get_column_letter(coluna_mes)
+    linhas = {}
+    for idx, row in enumerate(matriz):
+        label = _rotulo_primeira_coluna(row)
+        if label.startswith("% de registros"):
+            linhas.setdefault("registros", idx + 1)
+        elif label.startswith("nps"):
+            linhas.setdefault("nps", idx + 1)
+        elif "satisfacao geral" in label:
+            linhas.setdefault("satisfacao", idx + 1)
+        elif "reclamacoes procedentes" in label:
+            linhas.setdefault("reclamacoes", idx + 1)
+        elif "atendimentos totais" in label:
+            linhas.setdefault("atendimentos_totais", idx + 1)
+        elif "atendimentos registrados" in label:
+            linhas.setdefault("atendimentos_crm", idx + 1)
+    formulas = []
+    if "registros" in linhas and {"atendimentos_crm", "atendimentos_totais"} <= set(linhas):
+        formulas.append((aba, f"{col}{linhas['registros']}",
+                         FormulaPlanejada(
+                             f"{col}{linhas['atendimentos_crm']}/{col}{linhas['atendimentos_totais']}")))
+    if "nps" in linhas:
+        formulas.append((aba, f"{col}{linhas['nps']}",
+                         FormulaPlanejada(f"'NPS e CSAT'!{col}10")))
+    if "satisfacao" in linhas:
+        formulas.append((aba, f"{col}{linhas['satisfacao']}",
+                         FormulaPlanejada(f"'NPS e CSAT'!{col}19")))
+    if "reclamacoes" in linhas:
+        formulas.append((aba, f"{col}{linhas['reclamacoes']}",
+                         FormulaPlanejada(f"'Reclamações'!{col}10")))
+    return formulas
+
+
+def _updates_slas_mok(relatorio, periodo, aba_resumo, nps_row, satisfacao_row):
+    """Vincula NPS e Satisfação Geral do MOK à aba mensal de SLAs."""
+    wb = abrir_excel(relatorio)
+    try:
+        aba = next((nome for nome in wb.sheet_names
+                    if "slas mensal" in normalizar(nome)), None)
+        if not aba:
+            return []
+        matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
+    finally:
+        wb.close()
+    header = next(((_meses_linha(row), idx) for idx, row in enumerate(matriz)
+                   if len(_meses_linha(row)) >= 6), None)
+    if not header:
+        return []
+    meses, _header_idx = header
+    coluna_mes = meses.get(periodo[1])
+    if not coluna_mes:
+        return []
+    col = get_column_letter(coluna_mes)
+    linhas = {}
+    for idx, row in enumerate(matriz):
+        label = _rotulo_primeira_coluna(row)
+        if label == "nps" or label.startswith("nps "):
+            linhas.setdefault("nps", idx + 1)
+        elif "satisfacao geral" in label:
+            linhas.setdefault("satisfacao", idx + 1)
+    referencia_aba = aba_resumo.replace("'", "''")
+    formulas = []
+    if "nps" in linhas:
+        formulas.append((aba, f"{col}{linhas['nps']}",
+                         FormulaPlanejada(f"'{referencia_aba}'!{col}{nps_row}")))
+    if "satisfacao" in linhas and satisfacao_row:
+        formulas.append((aba, f"{col}{linhas['satisfacao']}",
+                         FormulaPlanejada(f"'{referencia_aba}'!{col}{satisfacao_row}")))
+    return formulas
 
 
 def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_linha,
@@ -619,7 +769,7 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
             resp = rows["respondidas"] + 1
             tent = rows["tentativas"] + 1
             updates.append((aba, f"{col_mes}{rows['taxa_retorno'] + 1}",
-                            formula_excel(f'IFERROR({col_mes}{resp}/{col_mes}{tent},"")')))
+                            formula_excel(f"({col_mes}{resp}/{col_mes}{tent})")))
 
         if annual_col:
             col_anual = get_column_letter(annual_col)
@@ -632,10 +782,6 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
             if "tentativas" in rows:
                 tent = rows["tentativas"] + 1
                 updates.append((aba, f"{col_anual}{tent}", formula_excel(f"SUM(C{tent}:N{tent})")))
-            if "taxa_retorno" in rows and "respondidas" in rows and "tentativas" in rows:
-                resp, tent = rows["respondidas"] + 1, rows["tentativas"] + 1
-                updates.append((aba, f"{col_anual}{rows['taxa_retorno'] + 1}",
-                                formula_excel(f'IFERROR({col_anual}{resp}/{col_anual}{tent},"")')))
             updates.append((aba, f"{col_anual}{nps_row}", formula_excel(
                 f'IFERROR(100*({col_anual}{prom}-{col_anual}{det})/({col_anual}{prom}+{col_anual}{neu}+{col_anual}{det}),"")')))
         else:
@@ -657,6 +803,8 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
                     labels.setdefault("atendimento", rr)
                 if "credenciado" in label or "rede credenciada" in label:
                     labels.setdefault("credenciado", rr)
+                if "telemedicina" in label and "satisfacao geral" not in label:
+                    labels.setdefault("telemedicina", rr)
             if "atendimento" in labels and "credenciado" in labels:
                 context = " ".join(_rotulo(matriz[k]) for k in range(max(0, r - 3), r + 1))
                 csat_blocks.append((r, csat_months, labels,
@@ -667,35 +815,36 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
         if len(csat) == 1:
             csat_header, csat_months, csat_rows, _tagged = csat[0]
             csat_col = csat_months.get(mes)
-            csat_annual = next((i + 1 for i, v in enumerate(matriz[csat_header])
-                                if normalizar(v) in {"anual", "ano", str(ano)}), None)
+            satisfacao_geral = next((rr for rr in range(
+                csat_header + 1, min(len(matriz), csat_header + 12))
+                if "satisfacao geral" in _rotulo(matriz[rr])), None)
             if csat_col:
                 for chave in ("atendimento", "credenciado"):
-                    coord = f"{get_column_letter(csat_col)}{csat_rows[chave] + 1}"
-                    updates.append((aba, coord, metricas[f"csat_{chave}"]))
-                    if csat_annual:
-                        col_source = next((c for c in destino.colunas
-                                           if m.campo_gravacao("NPS_BASE", c) == f"csat_{chave}"), None)
-                        date_source = next((c for c in destino.colunas
-                                            if m.campo_gravacao("NPS_BASE", c) == "data_pesquisa"), None)
-                        if col_source and date_source:
-                            score_col = get_column_letter(destino.colunas[col_source])
-                            date_col = get_column_letter(destino.colunas[date_source])
-                            start = destino.linha_cabecalho + 1
-                            end = max(start, ultima_linha)
-                            escaped = destino.aba.replace("'", "''")
-                            formula = (
-                                f'IFERROR(AVERAGEIFS(\'{escaped}\'!${score_col}${start}:${score_col}${end},'
-                                f'\'{escaped}\'!${date_col}${start}:${date_col}${end},">="&DATE({ano},1,1),'
-                                f'\'{escaped}\'!${date_col}${start}:${date_col}${end},"<"&DATE({ano + 1},1,1),'
-                                f'\'{escaped}\'!${score_col}${start}:${score_col}${end},">=1",'
-                                f'\'{escaped}\'!${score_col}${start}:${score_col}${end},"<=5"),"")'
-                            )
-                            updates.append((aba, f"{get_column_letter(csat_annual)}{csat_rows[chave] + 1}", formula_excel(formula)))
+                    valor = metricas.get(f"csat_{chave}")
+                    if valor is not None:
+                        coord = f"{get_column_letter(csat_col)}{csat_rows[chave] + 1}"
+                        # As tabelas de resumo apresentam CSAT em pontos percentuais:
+                        # escala de 1–5 convertida por (nota * 2) * 10.
+                        updates.append((aba, coord, valor * 20))
+                if satisfacao_geral is not None:
+                    linhas_indices = sorted(csat_rows.values())
+                    if linhas_indices:
+                        primeira = get_column_letter(csat_col) + str(linhas_indices[0] + 1)
+                        ultima = get_column_letter(csat_col) + str(linhas_indices[-1] + 1)
+                        updates.append((aba,
+                                        f"{get_column_letter(csat_col)}{satisfacao_geral + 1}",
+                                        formula_excel(
+                                            f'IFERROR(AVERAGE({primeira}:{ultima}),"")')))
+                        if normalizar(selecao.cliente) == "mok":
+                            updates.extend(_updates_slas_mok(
+                                relatorio, periodo, aba, nps_row, satisfacao_geral + 1))
             else:
                 avisos.append(f"NPS/CSAT: mês {_mes_nome(mes)} não localizado no bloco CSAT.")
         else:
             avisos.append("NPS/CSAT: bloco CSAT específico/único não identificado; CSAT do resumo permaneceu inalterado.")
+
+        if _eh_benemed(selecao):
+            updates.extend(_updates_indicadores_benemed(relatorio, periodo))
 
         for sheet, coord, _value in updates:
             if sheet != aba:
@@ -711,7 +860,7 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
         wb.close()
 
 
-def simular_nps(relatorio, caminho_nps, selecao):
+def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     """Lê e valida NPS sem modificar arquivos; produz prévia e plano OOXML."""
     resultado = ResultadoNPS()
     resultado.selecao = selecao
@@ -758,7 +907,8 @@ def simular_nps(relatorio, caminho_nps, selecao):
     resultado.periodo = periodo
     resultado.mes_nome = _mes_nome(periodo[1])
 
-    bloco_resumo, aviso_bloco = _selecionar_bloco_nps(relatorio, selecao, periodo)
+    bloco_resumo, aviso_bloco = _selecionar_bloco_nps(
+        relatorio, selecao, periodo, frequencia_prevista=frequencia_prevista)
     if bloco_resumo is None:
         resultado.avisos.append(aviso_bloco)
         return resultado
@@ -816,6 +966,10 @@ def simular_nps(relatorio, caminho_nps, selecao):
             if grupo != selecao.grupo:
                 continue
         nps_raw = _valor(row, indices, "nps")
+        if isinstance(nps_raw, str) and nps_raw.strip() in {"-", "–", "—", "−"}:
+            # Nota dash significa que a pesquisa não respondeu à pergunta NPS:
+            # não deve aparecer na Base NPS/CSAT nem nos indicadores agregados.
+            continue
         nps_valido = _nota_nps(nps_raw)
         csat_a_raw = _valor(row, indices, "csat_atendimento")
         csat_c_raw = _valor(row, indices, "csat_credenciado")
@@ -890,7 +1044,6 @@ def simular_nps(relatorio, caminho_nps, selecao):
         resultado.avisos.append(f"NPS/CSAT: {duplicados} possível(is) duplicidade(s) mantida(s) no detalhe; nenhuma foi removida.")
     if not resultado.registros:
         resultado.avisos.append(f"NPS/CSAT: não há pesquisas elegíveis para {selecao.descricao} na competência {resultado.mes_nome}/{periodo[0]}.")
-        return resultado
 
     promotores = sum(1 for n in valid_nps if n >= 9)
     neutros = sum(1 for n in valid_nps if 7 <= n <= 8)
@@ -941,10 +1094,64 @@ def simular_nps(relatorio, caminho_nps, selecao):
     return resultado
 
 
+def _escrever_resumo_nps_xml(zipfile, abas, epoch, resolver_estilo_data, updates):
+    """Aplica apenas indicadores em OOXML quando não há detalhe novo a gravar."""
+    from gravacao import FormulaExcel, _NS_MAIN, _q, _xml_ler, _xml_serializar, _atualizar_celula
+    from openpyxl.utils.cell import coordinate_from_string
+
+    substituicoes = {}
+    por_aba = {}
+    for aba, coord, valor in updates:
+        por_aba.setdefault(aba, []).append((coord, valor))
+    for aba, atualizacoes in por_aba.items():
+        item = abas.get(normalizar(aba))
+        if not item:
+            raise ValueError(f"A aba de resumo NPS/CSAT '{aba}' não foi localizada no pacote XLSX.")
+        caminho = item[1]
+        original = substituicoes.get(caminho, zipfile.read(caminho))
+        root = _xml_ler(original)
+        sheet = root.find(_q(_NS_MAIN, "sheetData"))
+        rows = {int(row.get("r")): row for row in sheet.findall(_q(_NS_MAIN, "row"))
+                if (row.get("r") or "").isdigit()}
+        for coord, valor in atualizacoes:
+            cell = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
+            if cell is None:
+                letras, numero = coordinate_from_string(coord)
+                row = rows.get(numero)
+                if row is None:
+                    row = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
+                    sheet.append(row)
+                    rows[numero] = row
+                cell = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
+                modelo = next((item for item in row.findall(_q(_NS_MAIN, "c"))
+                               if item.get("s")), None)
+                if modelo is not None:
+                    cell.set("s", modelo.get("s"))
+                row.append(cell)
+                cells = row.findall(_q(_NS_MAIN, "c"))
+                cells.sort(key=lambda item: column_index_from_string(
+                    "".join(ch for ch in item.get("r", "") if ch.isalpha())))
+                for old in list(row):
+                    if old.tag == _q(_NS_MAIN, "c"):
+                        row.remove(old)
+                row.extend(cells)
+            if isinstance(valor, FormulaPlanejada):
+                valor = FormulaExcel(valor.formula)
+            _atualizar_celula(cell, valor, epoch, resolver_estilo_data)
+        ordered = list(sheet.findall(_q(_NS_MAIN, "row")))
+        ordered.sort(key=lambda row: int(row.get("r", "0")))
+        for old in list(sheet):
+            if old.tag == _q(_NS_MAIN, "row"):
+                sheet.remove(old)
+        sheet.extend(ordered)
+        substituicoes[caminho] = _xml_serializar(root, original)
+    return substituicoes
+
+
 def escrever_nps_xml(zipfile, abas, epoch, resolver_estilo_data, nps_resultado, resultado,
                      destino_atual, df_destino):
     """Gera substituições XML para detalhe e resumo NPS na cópia de saída."""
-    if not nps_resultado or not nps_resultado.registros:
+    if not nps_resultado:
         return {}
     from gravacao import (
         FormulaExcel, _NS_MAIN, _q, _xml_ler, _xml_serializar,
@@ -956,6 +1163,9 @@ def escrever_nps_xml(zipfile, abas, epoch, resolver_estilo_data, nps_resultado, 
         raise ErroValidacao([
             "NPS/CSAT encontrou dados existentes do mês escolhido, mas a substituição não foi confirmada."
         ])
+    if not nps_resultado.registros:
+        return _escrever_resumo_nps_xml(
+            zipfile, abas, epoch, resolver_estilo_data, nps_resultado.updates_resumo)
     item = abas.get(normalizar(destino.aba))
     if not item:
         raise ValueError(f"A aba de saída '{destino.aba}' não foi localizada no pacote XLSX.")

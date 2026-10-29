@@ -655,8 +655,25 @@ def _telefonia(caminho, relatorio, selecao):
     return linhas_por_agente, updates, avisos
 
 
+def _frequencia_prevista(relatorio, resultado_principal):
+    """Calcula em memória os mesmos totais mensais que serão gravados na Frequência."""
+    if resultado_principal is None:
+        return {}
+    from conversao import converter_xlsb_para_xlsx
+    from frequencia import atualizar_frequencias
+    from gravacao import _mapear_abas
+
+    with tempfile.TemporaryDirectory(prefix="rms_frequencia_simulada_") as temporario:
+        caminho_xlsx = converter_xlsb_para_xlsx(relatorio, temporario)
+        with ZipFile(caminho_xlsx, "r") as arquivo:
+            abas, _epoch = _mapear_abas(arquivo)
+            _substituicoes, resumo = atualizar_frequencias(
+                arquivo, abas, resultado_principal)
+    return resumo
+
+
 def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, selecao,
-                             caminho_nps=None):
+                             caminho_nps=None, resultado_principal=None):
     """Lê e valida as bases opcionais; não altera nenhum arquivo."""
     out = {"reclamacoes": [], "telefonia": {}, "updates_telefonia": [],
            "updates_reclamacoes": [],
@@ -681,7 +698,17 @@ def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, 
         out["avisos"].extend(avisos)
     if caminho_nps:
         from bases_nps import simular_nps
-        nps = simular_nps(relatorio, caminho_nps, selecao)
+        frequencia = {}
+        if resultado_principal is not None:
+            try:
+                frequencia = _frequencia_prevista(relatorio, resultado_principal)
+            except Exception as exc:
+                out["avisos"].append(
+                    "FREQUÊNCIA/NPS: não foi possível prever o Total Geral do mês a partir "
+                    f"da simulação principal ({type(exc).__name__}); será usado o valor já "
+                    "presente no modelo, se houver.")
+        nps = simular_nps(relatorio, caminho_nps, selecao,
+                          frequencia_prevista=frequencia)
         out["nps"] = nps
         out["avisos"].extend(nps.avisos)
         out["pendencias"].extend(nps.pendencias)
@@ -762,7 +789,7 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
             _atualizar_celula(cell, valor, epoch, resolver_estilo_data)
             substituicoes[caminho_xml] = _xml_serializar(root, xml)
         nps = adicional.get("nps")
-        if nps and nps.registros:
+        if nps and (nps.registros or nps.updates_resumo):
             from bases_nps import _cabecalho_destino, escrever_nps_xml
             destino_nps, dataframe_nps = _cabecalho_destino(caminho_saida)
             substituicoes.update(escrever_nps_xml(

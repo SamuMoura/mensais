@@ -394,7 +394,7 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
     compartilhadas = _compartilhadas(zipfile)
     estrutura = _localizar_estrutura(raiz, compartilhadas)
     if estrutura is None:
-        return None, "", {}
+        return None, "", {}, {}, set()
     linhas, quantidade_mes, por_categoria = estrutura
     sem_linha = _categorias_sem_linha(contagens, por_categoria)
     linhas_por_numero = {numero: linha for numero, _valores, linha in linhas}
@@ -429,7 +429,8 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
     # quando não aparecem em tags editadas. Reutilizar o serializador do
     # gravador mantém essas declarações e evita XML inválido no Excel.
     from gravacao import _xml_serializar
-    return _xml_serializar(raiz, original), caminho, sem_linha, totais_por_mes
+    return (_xml_serializar(raiz, original), caminho, sem_linha,
+            totais_por_mes, set(por_categoria))
 
 
 def atualizar_frequencias(zipfile, abas, resultado):
@@ -441,6 +442,8 @@ def atualizar_frequencias(zipfile, abas, resultado):
     atualizadas = []
     sem_linha_total = defaultdict(int)
     totais_gerais = defaultdict(int)
+    totais_por_grupo = {}
+    total_77med_por_mes = {}
     for bucket in ("padrao", "ubs"):
         if not contagens.get(bucket):
             continue
@@ -448,14 +451,24 @@ def atualizar_frequencias(zipfile, abas, resultado):
         if escolhido is None:
             continue
         nome, caminho = escolhido
-        xml, _, sem_linha, totais = _atualizar_aba(zipfile, caminho, contagens[bucket], meses)
+        xml, _, sem_linha, totais, categorias_destino = _atualizar_aba(
+            zipfile, caminho, contagens[bucket], meses)
         if xml is not None:
             substituicoes[caminho] = xml
             atualizadas.append(nome)
+            totais_por_grupo[bucket] = dict(totais)
             for mes, total in totais.items():
                 totais_gerais[mes] += total
             for categoria, quantidade in sem_linha.items():
                 sem_linha_total[categoria] += quantidade
+            if bucket == "padrao" and "__teleconsultas__" in categorias_destino:
+                for mes, categorias in contagens[bucket].items():
+                    teleconsultas = categorias.get("__teleconsultas__", 0)
+                    triagem = categorias.get("__triagem__", 0)
+                    if "__triagem__" not in categorias_destino:
+                        teleconsultas += triagem
+                        triagem = 0
+                    total_77med_por_mes[mes] = teleconsultas + triagem
     combo_aba = next((item for item in abas.values()
                       if normalizar(item[0]) == normalizar(_FREQUENCIA_COMBO_OURO_PARVI)), None)
     if combo_aba and meses_combo:
@@ -465,7 +478,8 @@ def atualizar_frequencias(zipfile, abas, resultado):
                 for categoria, quantidade in categorias.items():
                     combo_agregado[mes][categoria] += quantidade
         nome, caminho = combo_aba
-        xml, _, sem_linha, _totais = _atualizar_aba(zipfile, caminho, combo_agregado, meses_combo)
+        xml, _, sem_linha, _totais, _categorias = _atualizar_aba(
+            zipfile, caminho, combo_agregado, meses_combo)
         if xml is not None:
             substituicoes[caminho] = xml
             atualizadas.append(nome)
@@ -477,6 +491,8 @@ def atualizar_frequencias(zipfile, abas, resultado):
         "abas": tuple(atualizadas),
         "categorias_sem_linha": dict(sem_linha_total),
         "total_geral_por_mes": dict(totais_gerais),
+        "total_geral_por_mes_por_grupo": totais_por_grupo,
+        "total_77med_por_mes": total_77med_por_mes,
     }
 
 
