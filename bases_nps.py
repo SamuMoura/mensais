@@ -192,8 +192,15 @@ def _cliente_corresponde(selecao, valor):
             and normalizar(valor) == "benemed")
 
 
-def _cliente_especial(selecao):
-    return selecao.cliente == "cardif"
+_GRUPOS_NPS_CARDIF = {"brb", "neon", "magalu"}
+
+
+def _grupo_da_pesquisa(selecao, contrato, plano):
+    """Resolve o grupo NPS; Cardif usa Plano, os demais clientes usam Contrato."""
+    if normalizar(selecao.cliente) == "cardif":
+        grupo = normalizar(plano)
+        return grupo.upper() if grupo in _GRUPOS_NPS_CARDIF else ""
+    return filtro.grupo_do_contrato(selecao.cliente, normalizar(contrato))
 
 
 def _ler_fonte(caminho):
@@ -280,11 +287,15 @@ def _linhas_existentes(df, destino, periodo, selecao):
                           if m.campo_gravacao("NPS_BASE", col) == "cliente"), None)
     campo_contrato = next((col for col in destino.colunas
                            if m.campo_gravacao("NPS_BASE", col) == "contrato"), None)
+    campo_plano = next((col for col in destino.colunas
+                        if m.campo_gravacao("NPS_BASE", col) == "plano"), None)
     if selecao is None:
         raise ErroValidacao(["NPS/CSAT: seleção cliente/grupo ausente; não é possível delimitar a substituição."])
     idx_data = destino.colunas[campo_data] - 1
     idx_cliente = destino.colunas[campo_cliente] - 1 if campo_cliente else None
     idx_contrato = destino.colunas[campo_contrato] - 1 if campo_contrato else None
+    idx_plano = destino.colunas[campo_plano] - 1 if campo_plano else None
+    cardif = normalizar(selecao.cliente) == "cardif"
     token_cliente = _token_bloco(selecao)
     nome_aba_compacto = _compacto(normalizar(destino.aba))
     aba_dedicada_cliente = bool(
@@ -300,6 +311,24 @@ def _linhas_existentes(df, destino, periodo, selecao):
         data_rows.append(numero_excel)
         dt, _ = _parse_data(row[idx_data] if idx_data < len(row) else None)
         if dt and (dt.year, dt.month) == periodo:
+            if cardif:
+                if idx_plano is None:
+                    raise ErroValidacao([
+                        "NPS/CSAT: a Base NPS já contém dados de Cardif para esta competência, "
+                        "mas não guarda a coluna Plano; não é seguro separar BRB, NEON e MAGALU "
+                        "para substituição. Use uma cópia limpa do modelo."
+                    ])
+                plano = row[idx_plano] if idx_plano < len(row) else None
+                grupo = _grupo_da_pesquisa(selecao, None, plano)
+                if not grupo:
+                    raise ErroValidacao([
+                        "NPS/CSAT: há uma linha Cardif existente sem Plano reconhecido; "
+                        "não é seguro delimitar a substituição."
+                    ])
+                if grupo != selecao.grupo:
+                    continue
+                rows.append(numero_excel)
+                continue
             if idx_cliente is None or idx_contrato is None:
                 if aba_dedicada_cliente:
                     # A aba específica (ex.: “Base NPS e CSAT Marisa”) é o
@@ -321,7 +350,7 @@ def _linhas_existentes(df, destino, periodo, selecao):
                     "sem Contrato/Programa; não é possível delimitar o reprocessamento."
                 ])
             if selecao.grupo:
-                grupo = filtro.grupo_do_contrato(selecao.cliente, normalizar(contrato))
+                grupo = _grupo_da_pesquisa(selecao, contrato, None)
                 if not grupo:
                     raise ErroValidacao([
                         f"NPS/CSAT: contrato existente '{contrato}' não pode ser classificado em um grupo; "
@@ -334,6 +363,8 @@ def _linhas_existentes(df, destino, periodo, selecao):
 
 
 def _token_bloco(selecao):
+    if normalizar(selecao.cliente) == "cardif":
+        return "cardif"
     if selecao.grupo:
         return "".join(ch for ch in normalizar(selecao.grupo) if ch.isalnum())
     return {
@@ -890,9 +921,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     resultado.selecao = selecao
     if not caminho_nps:
         return resultado
-    if _cliente_especial(selecao):
-        resultado.avisos.append("NPS/CSAT: por regra vigente, a Pesquisa de NPS - Cardif permanece em branco; a base não foi aplicada.")
-        return resultado
 
     aba, linha_cab, indices, df = _ler_fonte(caminho_nps)
     linhas = list(linhas_dataframe(df))
@@ -981,11 +1009,13 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
                 "Cliente ou Contrato ausente; registro não atribuído ao relatório."))
             continue
         if selecao.grupo:
-            grupo = filtro.grupo_do_contrato(selecao.cliente, normalizar(contrato))
+            grupo = _grupo_da_pesquisa(selecao, contrato, plano)
             if not grupo:
                 resultado.pendencias.append(Ocorrencia(
                     "NPS/CSAT", linha,
-                    f"Contrato '{contrato}' não corresponde a grupo conhecido; registro não atribuído."))
+                    (f"Plano '{plano}' não corresponde a grupo Cardif conhecido; registro não atribuído."
+                     if normalizar(selecao.cliente) == "cardif" else
+                     f"Contrato '{contrato}' não corresponde a grupo conhecido; registro não atribuído.")))
                 continue
             if grupo != selecao.grupo:
                 continue
