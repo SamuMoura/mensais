@@ -1490,7 +1490,7 @@ class App(ttk.Frame):
             resumo += (f"\n    Base Reclamações: {len(extra.get('reclamacoes', ())) } registro(s)\n"
                        f"    Indicadores de Telefonia: {len(extra.get('updates_telefonia', ())) } célula(s)")
             nps = extra.get("nps")
-            if nps and nps.registros:
+            if nps and (nps.registros or nps.updates_resumo):
                 resumo += f"\n    Base NPS/CSAT: {len(nps.registros)} registro(s), competência {nps.mes_nome}/{nps.periodo[0]}"
                 if nps.updates_resumo:
                     resumo += f"\n    Resumo NPS/CSAT: {len(nps.updates_resumo)} célula(s)"
@@ -1530,10 +1530,12 @@ class App(ttk.Frame):
             icon="warning",
         ):
             return
+        autorizar_nps = bool(extra.get("nps") and extra["nps"].autorizar_substituicao)
         self._executar(
             lambda: gravar_com_bases(
                 relatorio, origem, saida, res.bases_adicionais,
-                sobrescrever=existe, selecao=selecao, resultado_previo=res),
+                sobrescrever=existe, selecao=selecao, resultado_previo=res,
+                autorizar_substituicao_nps=autorizar_nps),
             lambda resultado: self._gravacao_concluida(resultado, caminho), "Gravando nova cópia…")
 
     def _gravacao_concluida(self, res, caminho):

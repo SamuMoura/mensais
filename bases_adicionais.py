@@ -15,6 +15,7 @@ from zipfile import ZipFile
 from xml.etree import ElementTree as ET
 
 import pandas as pd
+from openpyxl import load_workbook
 from openpyxl.utils.cell import (column_index_from_string, coordinate_from_string,
                                  get_column_letter)
 from openpyxl.utils.cell import range_boundaries
@@ -124,6 +125,32 @@ _PHONE_ALIASES = {
     "grupo": ("plano", "contrato", "grupo de contrato", "produto", "programa"),
 }
 _MARCADOR_TOTAL_FREQUENCIA = "__TOTAL_GERAL_FREQUENCIA__"
+_PLANOS_RECLAMACOES_BENEMED = frozenset(normalizar(plano) for plano in (
+    "BENEMED SAÚDE BM | FAMILIAR | BENEFÍCIO 5",
+    "BENEMED SAÚDE BM | INDIVIDUAL | BENEFÍCIO 5",
+    "PROTEGE BM | FAMILIAR",
+    "PROTEGE BM | INDIVIDUAL",
+    "PREMIUM SAÚDE MENTAL BM | INDIVIDUAL",
+    "PREMIUM SAÚDE MENTAL BM | FAMILIAR",
+    "PREMIUM BM | INDIVIDUAL",
+    "PREMIUM BM | FAMILIAR",
+    "ESSENCIAL SAÚDE MENTAL BM | INDIVIDUAL",
+    "ESSENCIAL SAÚDE MENTAL BM | FAMILIAR",
+    "ESSENCIAL BM | INDIVIDUAL",
+    "ESSENCIAL BM | FAMILIAR",
+    "BEM-ESTAR BM | INDIVIDUAL",
+    "BEM-ESTAR BM | FAMILIAR",
+    "E+SAÚDE FAMILIAR | CONCIERGE DE AGENDAMENTO",
+    "E+SAÚDE INDIVIDUAL | CONCIERGE DE AGENDAMENTO",
+    "BENEMED SAÚDE BM | INDIVIDUAL | BENEFÍCIO 2",
+    "BENEMED SAÚDE BM | FAMILIAR | BENEFÍCIO 2",
+    "BENEMED SAÚDE BM | INDIVIDUAL | BENEFÍCIO 4",
+    "BENEMED SAÚDE BM | FAMILIAR | BENEFÍCIO 4",
+    "BENEMED SAÚDE BM | INDIVIDUAL | BENEFÍCIO 3",
+    "BENEMED SAÚDE BM | FAMILIA | BENEFÍCIO 3",
+    "BENEMED SAÚDE BM | INDIVIDUAL | BENEFÍCIO 1",
+    "BENEMED SAÚDE BM | FAMILIAR | BENEFÍCIO 1",
+))
 
 
 def _indice_cabecalho(linha, aliases):
@@ -220,6 +247,9 @@ def _cliente_ok(selecao, cliente, plano=None):
             return False
     if selecao.grupo:
         cliente_grupos = "e+saude" if chave_eplus else selecao.cliente
+        if (cliente_grupos == "e+saude" and normalizar(selecao.grupo) == "benemed"
+                and normalizar(plano) in _PLANOS_RECLAMACOES_BENEMED):
+            return True
         return filtro.grupo_do_contrato(cliente_grupos, normalizar(plano)) == selecao.grupo
     return True
 
@@ -533,6 +563,56 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
                 if key and key in valores and valores[key] is not None:
                     coord = f"{get_column_letter(month_col)}{r + 1}"
                     updates.append((alvo, coord, valores[key]))
+        if normalizar(selecao.cliente) in {"mok", "mok do brasil"}:
+            # O MOK mantém fórmulas mensais desde TMO até Reclamações. Alguns
+            # modelos deixam a competência nova sem fórmula; replica-se a do
+            # mês anterior com referências relativas ajustadas, sem alterar
+            # as métricas de origem das linhas anteriores.
+            from openpyxl.formula.translate import Translator
+            from gravacao import FormulaExcel
+            month_num = _mes_numero(mes_nome)
+            formula_labels = {
+                "tmo", "nivel de servico", "nps", "satisfacao geral",
+                "% reclamacoes registradas",
+            }
+            if month_num and month_num > 1:
+                wb_formula = load_workbook(relatorio, read_only=True, data_only=False)
+                try:
+                    ws_formula = wb_formula[alvo]
+                    header = next((
+                        {num: col for col in range(1, ws_formula.max_column + 1)
+                         if (num := _mes_numero(ws_formula.cell(row, col).value)) is not None}
+                        for row in range(1, min(ws_formula.max_row, 30) + 1)
+                        if month_num in {
+                            num for col in range(1, ws_formula.max_column + 1)
+                            if (num := _mes_numero(ws_formula.cell(row, col).value)) is not None
+                        }
+                    ), {})
+                    target_col = header.get(month_num)
+                    previous_col = header.get(month_num - 1)
+                    if target_col and previous_col:
+                        planned = []
+                        for row_num in range(1, ws_formula.max_row + 1):
+                            label = normalizar(next((
+                                ws_formula.cell(row_num, col).value
+                                for col in range(1, min(5, ws_formula.max_column) + 1)
+                                if ws_formula.cell(row_num, col).value not in (None, "")
+                            ), ""))
+                            if label not in formula_labels:
+                                continue
+                            source = ws_formula.cell(row_num, previous_col)
+                            if isinstance(source.value, str) and source.value.startswith("="):
+                                origin = f"{get_column_letter(previous_col)}{row_num}"
+                                target = f"{get_column_letter(target_col)}{row_num}"
+                                formula = Translator(source.value, origin=origin).translate_formula(target)
+                                planned.append((alvo, target, FormulaExcel(formula)))
+                        if planned:
+                            coords = {(aba, coord) for aba, coord, _ in planned}
+                            updates = [(aba, coord, value) for aba, coord, value in updates
+                                       if (aba, coord) not in coords]
+                            updates.extend(planned)
+                finally:
+                    wb_formula.close()
         # Indicadores consolidados que ficam fora dos blocos de Telefonia:
         # total de chamadas recebidas e o Total Geral da Frequência no CRM.
         cliente_benemed = (
@@ -877,7 +957,8 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
 
 
 def gravar_com_bases(caminho_relatorio, caminho_acionamentos, caminho_saida,
-                      adicional, *, selecao, sobrescrever=False, resultado_previo=None):
+                      adicional, *, selecao, sobrescrever=False, resultado_previo=None,
+                      autorizar_substituicao_nps=False):
     """Gera primeiro a cópia RMS principal e publica-a atomicamente após o complemento."""
     from gravacao import gravar
     saida = Path(caminho_saida).expanduser().resolve()
@@ -900,6 +981,9 @@ def gravar_com_bases(caminho_relatorio, caminho_acionamentos, caminho_saida,
         res = gravar(caminho_relatorio, caminho_acionamentos, temporario,
                      sobrescrever=False, selecao=selecao, resultado_previo=resultado_previo)
         if adicional:
+            nps = adicional.get("nps")
+            if nps is not None:
+                nps.autorizar_substituicao = bool(autorizar_substituicao_nps)
             aplicar_bases_adicionais(temporario, adicional, res)
             res.bases_adicionais = adicional
         if saida.exists() and not sobrescrever:

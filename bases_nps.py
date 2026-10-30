@@ -835,6 +835,21 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
                         # As tabelas de resumo apresentam CSAT em pontos percentuais:
                         # escala de 1–5 convertida por (nota * 2) * 10.
                         updates.append((aba, coord, valor * 20))
+                if "telemedicina" in csat_rows:
+                    col_cs = get_column_letter(csat_col)
+                    linha_atendimento = csat_rows["atendimento"] + 1
+                    linha_credenciado = csat_rows["credenciado"] + 1
+                    linha_telemedicina = csat_rows["telemedicina"] + 1
+                    updates.append((
+                        aba,
+                        f"{col_cs}{linha_telemedicina}",
+                        formula_excel(
+                            f'IF(COUNT({col_cs}{linha_atendimento},'
+                            f'{col_cs}{linha_credenciado})=2,'
+                            f'AVERAGE({col_cs}{linha_atendimento},'
+                            f'{col_cs}{linha_credenciado}),"")'
+                        ),
+                    ))
                 if satisfacao_geral is not None:
                     linhas_indices = sorted(csat_rows.values())
                     if linhas_indices:
