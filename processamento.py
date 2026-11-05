@@ -12,6 +12,24 @@ from texto import compactar, limpar, normalizar, vazio
 from validacao import ErroValidacao, entradas_inalteradas, validar
 
 
+_MOTIVOS_FREQUENCIA_CONHECIDOS = frozenset({
+    "cancelamento", "duvidas e informacoes", "desconto em medicamento",
+    "descontos em medicamentos", "informacao sobre agendamento", "check up",
+    "reclamacao", "reset de senha", "reset de senha app/portal",
+    "validacao de cadastro", "inclusao de dependentes", "inclusao de dependente",
+    "movimentacao cadastral", "subsidio em medicamentos", "chat bot",
+    "solicitacao em atraso", "elogio", "consulta anual medicfacil", "checkup",
+    "check-up", "assistencia pet", "estorno", "orcamento de consulta",
+    "orcamento de exame", "orcamentos", "orcamento de consulta/exame",
+    "orcamento de consulta/examaes", "orcamento consulta e exame",
+    "orientacao de triagem", "triagem", "orientacao saude",
+})
+
+
+def _motivo_frequencia_conhecido(motivo):
+    return normalizar(motivo) in _MOTIVOS_FREQUENCIA_CONHECIDOS
+
+
 class LinhaSaida(NamedTuple):
     aba_origem: str
     linha_origem: int
@@ -236,20 +254,7 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
 
         if (m.chave_aba_origem(aba) == "acionamentos"
                 and normalizar(reg.get("motivo")) not in regras.MOTIVOS_COM_ESPECIALIDADE
-                and normalizar(reg.get("motivo")) not in {
-                    "cancelamento", "duvidas e informacoes", "desconto em medicamento",
-                    "descontos em medicamentos", "informacao sobre agendamento", "check up",
-                    "reclamacao", "reset de senha", "reset de senha app/portal",
-                    "validacao de cadastro", "inclusao de dependentes",
-                    "inclusao de dependente", "movimentacao cadastral", "subsidio em medicamentos",
-                    "chat bot", "solicitacao em atraso",
-                    "consulta anual medicfacil", "checkup", "check-up", "assistencia pet",
-                    "estorno",
-                    "orcamento de consulta", "orcamento de exame", "orcamentos",
-                    "orcamento de consulta/exame", "orcamento de consulta/examaes",
-                    "orcamento consulta e exame", "orientacao de triagem", "triagem",
-                    "orientacao saude",
-                }):
+                and not _motivo_frequencia_conhecido(reg.get("motivo"))):
             res.pendencias.append(Ocorrencia(
                 aba, num,
                 f"Motivo '{reg.get('motivo')}' não está entre as categorias da frequência; "

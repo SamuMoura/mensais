@@ -176,6 +176,7 @@ def _categoria(linha):
     categorias = {
         "chat bot": "duvidas e informacoes",
         "solicitacao em atraso": "duvidas e informacoes",
+        "elogio": "duvidas e informacoes",
         "cancelamento": "cancelamento",
         "duvidas e informacoes": "duvidas e informacoes",
         "desconto em medicamento": "descontos em medicamentos",
