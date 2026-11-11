@@ -341,6 +341,12 @@ def _valor_gravacao(destino, cabecalho, registro, info, numero_linha, resultado)
     campo = m.campo_gravacao(destino, cabecalho)
     if campo is None or campo == "campo_vazio":
         return None
+    selecao = getattr(resultado, "selecao", None)
+    if (destino == "AGENDAMENTO"
+            and normalizar(cabecalho) == normalizar("Comentários")
+            and selecao is not None
+            and selecao.cliente == normalizar("MIMO")):
+        campo = "especialidade"
     campos = registro.campos or {}
 
     if (destino == "NPS_BASE" and normalizar(cabecalho) == normalizar("Programa")
