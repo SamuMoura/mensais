@@ -1,122 +1,56 @@
 # Contexto de continuidade — Automação de Relatórios RMS
 
-**Data de referência:** 29/10/2026  
-**Idioma de trabalho:** Português (Brasil)  
-**Versão do aplicativo:** v1.0.1 (mantida; não foi criada nova versão)
+**Data de referência:** 18/11/2026  
+**Idioma:** Português (Brasil)  
+**Versão do aplicativo:** v1.0.1 (mantida; não houve autorização para alterar a versão)
 
-## Objetivo do projeto
+## Objetivo
 
-Evoluir a Automação de Relatórios RMS para processar bases de Acionamentos, Reclamações, Telefonia e NPS/CSAT, preservando os modelos Excel e as regras específicas de cada cliente. Também foi criada a modalidade **Relatório Resumido**, independente do Relatório Mensal na navegação lateral.
+Dar continuidade à Automação de Relatórios RMS: processamento de bases de Acionamentos, Telefonia, Reclamações e NPS/CSAT; regras específicas de clientes; Relatório Resumido; e tela exclusiva para Assistência Pet da Lojas Lebes.
 
 ## Estado atual
 
-A implementação de NPS/CSAT e a geração do Relatório Resumido estão conectadas no código-fonte. A base consolidada e o modelo XLSX canônico do Resumido foram recebidos e validados estruturalmente. Os arquivos reais foram analisados por contagens agregadas; **nenhum relatório de cliente real foi gerado nesta execução**, porque a seleção de clientes deve ser feita pelo usuário. A próxima etapa principal é a homologação visual no Excel de uma cópia que o usuário gerar.
+A tela **Assistência Pet** agora é um fluxo mensal integrado em `interface.py`: recebe relatório de qualidade, ACIONAMENTOS obrigatório, Telefonia e Reclamações opcionais e a base Análises Sinistros Pet. Exige seleção explícita de cliente/grupo, permite escolher a competência pela **Dt Pagto**, simula resultados agregados mensais e Pet e grava as duas etapas em uma única cópia `.xlsx`. NPS/CSAT geral permanece manual. O campo Pet `Programa` recebe provisoriamente `PET LEBES`; um aviso de revisão é escrito em B3 quando a célula está livre. O agente deve conferir e corrigir o plano de cada registro no sistema.
 
-A suíte foi atualizada para **71 testes aprovados**. Também passou a compilação Python dos módulos e testes; o ZIP-fonte foi verificado com `unzip -t`.
+O fluxo preserva os arquivos de entrada, bloqueia gravação quando já existem registros na competência Pet e monta a cópia completa em área temporária antes de publicá-la, evitando saídas parciais. Saídas existentes exigem confirmação. A tela não importa a base **Tele Consulta Pet**. Corrigida a identidade visual: a janela/EXE usam `RMS-logo.png` e `RMS-logo.ico`; a logo Lebes vinho (`LojasLebes-Pet.png`) substitui o glifo no item Assistência Pet da navegação.
+
+Foi corrigido um problema no gravador OOXML: quando uma planilha convertida de XLSB contém linhas preformatadas esparsas, linhas novas faltantes agora são inseridas em ordem dentro de `sheetData`. Sem essa correção, leitores de planilha poderiam ignorar parte dos registros Pet.
+
+## Regras importantes já implementadas
+
+- **Benemed:** mapeamento dos 24 planos para Base Reclamações; indicadores de volume corrigidos. Em Base Reclamações, podem ser incluídos os clientes BENEMED e E+SAUDE com os planos definidos pelo usuário.
+- **MOK:** replicação de fórmulas mensais para SLAs de telefonia; “Satisfação com Telemedicina” usa a média entre satisfação com atendimento e com rede credenciada quando a linha existir.
+- **Cardif:** roteamento de pesquisas NPS pelos planos BRB, NEON e MAGALU.
+- **TopMed:** Check-Up Mulher aparece na tabela geral como Check-Up e também no recorte específico Check-Up Mulher; não é uma duplicação artificial do total geral.
+- **MIMO:** na aba Agendamento, `Comentários` recebe a especialidade.
+- **Frequência:** “Elogio” entra em “Dúvidas e Informações”; quando não há linha Orçamentos, criar uma abaixo de Demais Agendamentos.
+- **CSAT/NPS Geral:** permanecem manuais. Regras específicas de pesquisas elegíveis de cliente continuam no módulo `bases_nps.py`.
+- **Aliases:** incluem abas como TELECONSULTAS e CONTATO ATIVO; CPF Titular tem mapeamento nas abas aplicáveis.
 
 ## Arquivos principais
 
-Código-fonte:
+- `interface.py`: interface Tkinter, navegação e fluxos Mensal, Resumido e Mensal Lebes Pet.
+- `relatorio_lebes_pet.py`: validação, simulação, prevenção de duplicidade e gravação integrada mensal+Pet.
+- `gravacao.py`: gravação OOXML preservadora e inserção ordenada de linhas ausentes.
+- `bases_nps.py`, `bases_adicionais.py`, `frequencia.py`, `mapeamento.py`: regras e mapeamentos relacionados.
+- `AutomacaoRelatorios.spec`, `RMS-logo.png/.ico`, `LojasLebes-Pet.png`: recursos do executável e da navegação.
+- `tests/`: regressões dos fluxos, regras e escrita de planilhas.
 
-- Diretório do projeto: `/home/ubuntu/work/mensais-main-update/mensais-main`
-- NPS/CSAT, cálculo, elegibilidade e gravação OOXML: `bases_nps.py`
-- Bases adicionais e orquestração da gravação: `bases_adicionais.py`
-- Relatório Resumido — leitura, classificação, filtro, simulação e gravação: `relatorio_resumido.py`
-- Interface Tkinter, navegação lateral e ações: `interface.py`
-- README atualizado: `README.md`
-- Testes: `tests/test_bases_nps.py` e `tests/test_relatorio_resumido.py` (além da suíte existente)
+## Verificações realizadas nesta atualização
 
-Base e modelo recebidos para o Relatório Resumido:
+- `python -m compileall -q .`: aprovado.
+- `python -m pytest -q`: **59 passed, 17 subtests passed**.
+- `python -m unittest discover -s tests -v`: **54 testes**, OK (17 subtestes contabilizados à parte).
+- Homologação de gravação com o modelo XLSB e a base reais da Lebes em pasta temporária: 56 registros de 10/2026 foram gravados e reabertos; Programa e aviso de B3 conferidos; hashes dos arquivos de entrada permaneceram iguais.
+- As planilhas reais não foram incluídas no pacote-fonte.
 
-- Base consolidada: `/home/ubuntu/work/resumido-input/resumido/Base_Consolidada-Origem.xlsx`
-- Modelo canônico: `/home/ubuntu/work/resumido-input/resumido/Relatório Resumido Setembro 2026 - Canônico.xlsx`
-- O ZIP original recebido foi `/home/ubuntu/upload/resumido.zip`.
+## Limitações e próximos passos
 
-Entregáveis atualizados:
+- A interface compila, mas não foi possível instanciá-la visualmente neste sandbox porque o módulo Tkinter não está instalado. A compilação Windows do GitHub Actions deve ser executada no ambiente Windows do repositório; depois, revisar a tela e o ícone no Windows.
+- A cópia real Pet de homologação foi temporária e não foi mantida no projeto. A conferência visual final do XLSX deve ser feita no Excel/LibreOffice pelo usuário ou operador.
+- Não foi gerado relatório de cliente Mensal/Resumido arbitrariamente. A seleção de clientes permanece decisão do usuário.
+- Próxima entrega: pacote-fonte ZIP atualizado, sem bases/planilhas reais, caches ou `.git`.
 
-- Pacote-fonte: `/home/ubuntu/work/AutomacaoRelatorios-v1.0.1-NPS-Resumo.zip`
-- Regras em Markdown: `/home/ubuntu/work/Levantamento_e_Regras_Pendencias_NPS_CSAT_RMS_2026-10-28.md`
-- Regras em Word: `/home/ubuntu/work/Levantamento_e_Regras_Pendencias_NPS_CSAT_RMS_2026-10-28.docx`
-- Regras em PDF: `/home/ubuntu/work/Levantamento_e_Regras_Pendencias_NPS_CSAT_RMS_2026-10-28.pdf`
-- Status do projeto: `/home/ubuntu/work/STATUS_NPS_RESUMIDO_RMS_2026-10-28.md`
+## Controle
 
-O pacote-fonte contém o código e os testes atualizados, mas não inclui os arquivos Excel fornecidos pelo usuário.
-
-## Relatório Resumido — regras e validação
-
-Decisões confirmadas pelo usuário:
-
-1. A saída contém somente os cabeçalhos e os dados da competência atual; não carrega linhas históricas de outros meses.
-2. O seletor de cliente fica em tela independente na barra lateral e admite seleção múltipla, lista rolável e ações **Selecionar todos/Limpar**.
-3. Se nenhum cliente estiver selecionado, **não gerar para nenhum**. Não interpretar seleção vazia como “todos”.
-4. Cada cliente escolhido inclui todos os seus contratos/planos. Não unir clientes por similaridade.
-5. A validação de arquivos deve informar se base e modelo estão funcionais antes de habilitar a geração.
-
-Validação agregada dos arquivos canônicos:
-
-- Competência única: **09/2026**.
-- Base: **19.700 registros** e **71 clientes distintos**.
-- Classificação agregada: `ATENDIMENTO` 3.716; `CONTATO ATIVO` 477; `AGENDAMENTO` 2.669; `TELESSAÚDE` 12.838; total 19.700; nenhuma pendência de mapeamento nessa validação.
-- Abas de origem reconhecidas: `ACIONAMENTO`, `CONTATO ATIVO E COBRANÇA`, `AGENDAMENTO`, `TELESSAÚDE` e `AGENDAMENTO STATUS REAL`.
-- `AGENDAMENTO STATUS REAL` é suplemento: correlacionar por **Protocolo**, atualizar status dos protocolos já presentes sem duplicá-los e acrescentar somente protocolos exclusivos.
-- A geração produz uma nova cópia, preserva cabeçalhos/estilos do modelo e remove as linhas históricas.
-
-O fluxo da tela valida base/modelo, carrega clientes, habilita geração apenas com arquivos validados e pelo menos um cliente marcado, abre diálogo para escolher o destino e grava em segundo plano. Se a seleção estiver vazia, o botão permanece desabilitado e a função de gravação também rejeita a seleção vazia.
-
-## NPS/CSAT — regras implementadas
-
-- Competência baseada em **Data da Pesquisa**; processamento NPS é opcional.
-- NPS em pontos de **-100 a 100**; notas `-` são excluídas do detalhe e dos cálculos.
-- Blocos `Geral`/`RMS Geral` ficam manuais. Bloco explicitamente rotulado para o cliente pode ser elegível; fallback de similaridade usa limite inclusivo de 5%. Santander é exceção. Cardif continua sem importação.
-- `Qtde. de tentativa de pesquisas` usa o Total Geral mensal da Frequência. Para 77MED, usa a soma de Orientação Saúde (Triagem) + Teleconsultas. Santander e MOK priorizam `% Frequencia Serviço`.
-- `Solicitação` recebe `Teleconsulta` quando a coluna existir. CPF e Comentário(s) são gravados conforme autorizados; Nome permanece em branco. Em Marisa, `Programa` recebe `Plano`.
-- Notas individuais de atendimento/credenciado são copiadas quando disponíveis. Satisfação Telemedicina é a média individual arredondada para cima.
-- Médias do resumo para Atendimento/Credenciado são convertidas a pontos por `média × 20`. Fórmulas anuais existentes são preservadas. Fórmulas mensais de Satisfação Geral têm proteção para ausência de notas.
-- Benemed repõe fórmulas mensais em `Indicadores Mensais`.
-
-### Instrução MOK confirmada em 29/10
-
-O texto integral reenviado pelo usuário foi:
-
-> “MOK: É possível preencher o restante dos dados ‘SLAs Mensal 2026’ conservando as fórmulas já utilizadas nas outras colunas. ‘% de aderência das respostas’ replique as fórmulas das outras colunas. ‘Satisfação Geral’, deve ser uma média dos índices de satisfação. Não foram preenchidos os dados de ‘Qtde. de pesquisas realizadas’ e ‘% de aderência das respostas’.”
-
-Comportamento implementado:
-
-- `Qtde. de pesquisas realizadas` recebe o Total Geral do mês em `% Frequencia Serviço`.
-- `Qtde. de pesquisas respondidas` é preenchida com as respostas válidas disponíveis.
-- `% de aderência das respostas` recebe fórmula mensal equivalente às demais colunas (respondidas ÷ realizadas).
-- `Satisfação Geral` é a média dos índices de satisfação do mês.
-- Na aba `SLAs Mensal 2026`, NPS e Satisfação Geral são vinculados ao resumo NPS/CSAT.
-- As atualizações do resumo MOK também ocorrem quando não há registros elegíveis para a Base NPS detalhada; isso é importante porque a amostra real disponível não tinha registros MOK.
-
-## Testes e comandos
-
-No diretório do projeto:
-
-```bash
-python -m py_compile *.py tests/*.py
-python -m unittest discover -s tests -v
-```
-
-Resultado em 29/10/2026: **71 testes passaram**. Há teste sintético que grava o Relatório Resumido selecionado e confirma ausência de histórico, cabeçalhos/estilos preservados e atualização de status por Protocolo. Há teste MOK sem detalhe que confirma Total Geral, respostas iguais a zero, fórmula de aderência, Satisfação Geral e vínculos com `SLAs Mensal 2026`.
-
-O ZIP entregue foi verificado com:
-
-```bash
-unzip -t /home/ubuntu/work/AutomacaoRelatorios-v1.0.1-NPS-Resumo.zip
-```
-
-## Próximos passos recomendados
-
-1. Aguardar/receber do usuário a seleção dos clientes do Relatório Resumido — não escolher clientes arbitrariamente.
-2. Orientar o usuário a abrir **Relatório Resumido**, selecionar a base consolidada e o modelo, carregar a lista de clientes, marcar os desejados, validar e gerar uma cópia nova.
-3. Após receber a cópia gerada (ou relatório de homologação), conferir visualmente no Excel estilos, cabeçalhos, contagens e recálculo das fórmulas; a validação visual do Excel não foi realizada nesta execução.
-4. Se qualquer código mudar, reexecutar compilação e os 71 testes antes de reconstruir o pacote; não atualizar o número da versão sem solicitação/autorização do usuário.
-5. Manter as planilhas reais anexadas fora de pacotes de distribuição e não reproduzir CPF, nomes, protocolos ou comentários em mensagens/documentação.
-
-## Observações de controle
-
-- Não foi criado commit, tag ou publicação Git nesta etapa.
-- A versão oficial permanece **v1.0.1**.
-- O arquivo real do Relatório Resumido ainda não foi gerado, pois a escolha de clientes pertence ao usuário.
-- As contagens acima são agregadas e servem à validação; não são uma amostra nem exposição de linhas individuais.
+Não foi criado commit, tag ou release Git nesta etapa. Não alterar a versão oficial sem autorização do usuário. Não registrar nomes, CPFs, protocolos ou comentários de bases reais em mensagens ou arquivos de documentação.

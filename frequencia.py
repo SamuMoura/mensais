@@ -5,9 +5,12 @@ já destinou às abas operacionais do relatório. Fórmulas, estilos e tabelas d
 aba de frequência são preservados; somente células de quantidade são alteradas.
 """
 from collections import defaultdict
+from copy import deepcopy
 from datetime import date, datetime
 import re
 from xml.etree import ElementTree as ET
+
+from openpyxl.formula.translate import Translator
 
 from texto import normalizar
 
@@ -24,6 +27,10 @@ _FREQUENCIA_ALIASES = (
 )
 _FREQUENCIA_COMBO_OURO_PARVI = "% Frequencia - COMBO OURO PARVI"
 _PROGRAMAS_COMBO_OURO = ("combo infinitto ouro", "combo ouro parvi")
+_PLANOS_CHECKUP_MULHER_TOPMED = frozenset({
+    normalizar("COMBO CHECK-UP MULHER FAMILIAR - CHECK-UP"),
+    normalizar("COMBO CHECK-UP MULHER INDIVIDUAL - CHECK-UP"),
+})
 _ESPECIALIDADES_FREQUENCIA = frozenset({
     "cardiologia", "clinico geral", "dermatologia",
     "ginecologia e obstetricia", "odontologia", "oftalmologia",
@@ -220,6 +227,12 @@ def _eh_programa_combo_ouro(valor):
                for prefixo in _PROGRAMAS_COMBO_OURO)
 
 
+def _eh_plano_checkup_mulher_topmed(linha):
+    campos = linha.campos or {}
+    return (linha.cliente_chave == normalizar("Topmed")
+            and normalizar(campos.get("programa")) in _PLANOS_CHECKUP_MULHER_TOPMED)
+
+
 def _categoria_linha(rotulo):
     chave = normalizar(rotulo)
     if not chave:
@@ -228,6 +241,8 @@ def _categoria_linha(rotulo):
         return None
     if chave in {"demais agendamentos", "demais agendamento"}:
         return "__demais__"
+    if chave in {"check-up mulher", "check up mulher", "checkup mulher"}:
+        return "check-up mulher"
     if chave in {
         "orcamento", "orcamentos", "orcamento de consulta/exame",
         "orcamento de consulta / exame",
@@ -302,6 +317,7 @@ def _contagens(resultado):
     ano = max(anos)
     contagens = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     combo_ouro = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
+    checkup_mulher = defaultdict(lambda: defaultdict(lambda: defaultdict(int)))
     meses = set()
     meses_combo = set()
     for linha, data in zip(linhas, datas):
@@ -321,17 +337,32 @@ def _contagens(resultado):
             categoria = "duvidas e informacoes"
         contagens[bucket][data.month][categoria] += 1
         meses.add(data.month)
+        if _eh_plano_checkup_mulher_topmed(linha):
+            categoria_recorte = "check-up mulher" if categoria == "check-up" else categoria
+            checkup_mulher[bucket][data.month][categoria_recorte] += 1
         if _eh_programa_combo_ouro((linha.campos or {}).get("programa")):
             combo_ouro[bucket][data.month][categoria] += 1
             meses_combo.add(data.month)
-    return contagens, combo_ouro, ano, meses, meses_combo
+    return contagens, combo_ouro, ano, meses, meses_combo, checkup_mulher
 
 
-def _localizar_estrutura(raiz, compartilhadas):
+def _localizar_estrutura(raiz, compartilhadas, secao=None):
     linhas = _linhas(raiz, compartilhadas)
     cabecalho = None
     quantidades = {}
+    linha_secao = None
+    if secao:
+        alvo = normalizar(secao)
+        for numero, valores, _ in linhas:
+            if (any(normalizar(texto) == alvo for texto in valores.values())
+                    and any(_MONTHS.get(normalizar(texto)) for texto in valores.values())):
+                linha_secao = numero
+                break
+        if linha_secao is None:
+            return None
     for numero, valores, _ in linhas:
+        if linha_secao is not None and numero <= linha_secao:
+            continue
         encontrados = {col: texto for col, texto in valores.items()
                        if normalizar(texto).startswith("quantidade")}
         if len(encontrados) >= 2:
@@ -342,6 +373,8 @@ def _localizar_estrutura(raiz, compartilhadas):
         return None
     meses = {}
     for numero, valores, _ in linhas:
+        if linha_secao is not None and numero < linha_secao:
+            continue
         if numero >= cabecalho:
             break
         for col, texto in valores.items():
@@ -368,15 +401,24 @@ def _localizar_estrutura(raiz, compartilhadas):
         if numero <= cabecalho:
             continue
         rotulo = valores.get(linha_rotulo, "")
+        if normalizar(rotulo) == "total geral":
+            break
         categoria = _categoria_linha(rotulo)
         if categoria:
-            por_categoria.setdefault(categoria, (numero, linha))
+            if secao:
+                por_categoria[categoria] = (numero, linha)
+            else:
+                por_categoria.setdefault(categoria, (numero, linha))
     return linhas, quantidade_mes, por_categoria
 
 
 def _categorias_sem_linha(contagens, por_categoria):
     """Soma categorias com eventos que o modelo não possui como linha própria."""
     disponiveis = set(por_categoria)
+    if "__demais__" in disponiveis and "__orcamento__" not in disponiveis:
+        # O orçamento continua contabilizado, agregado em Demais agendamentos,
+        # quando o modelo não oferece uma linha específica para Orçamentos.
+        disponiveis.add("__orcamento__")
     if "__teleconsultas__" in disponiveis and "__tele_psicologia__" not in disponiveis:
         disponiveis.add("__tele_psicologia__")  # agregada na linha genérica
     if "__teleconsultas__" in disponiveis and "__triagem__" not in disponiveis:
@@ -389,11 +431,138 @@ def _categorias_sem_linha(contagens, por_categoria):
     return dict(totais)
 
 
-def _atualizar_aba(zipfile, caminho, contagens, meses):
-    original = zipfile.read(caminho)
+def _quantidade_categoria(por_mes, categoria, por_categoria):
+    """Calcula o valor de destino, aplicando agregações permitidas pelo modelo."""
+    valor = por_mes.get(categoria, 0)
+    if categoria == "__demais__" and "__orcamento__" not in por_categoria:
+        valor += por_mes.get("__orcamento__", 0)
+    if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
+        valor += por_mes.get("__tele_psicologia__", 0)
+    if categoria == "__teleconsultas__" and "__triagem__" not in por_categoria:
+        valor += por_mes.get("__triagem__", 0)
+    return valor
+
+
+def _ajustar_referencias_formula(formula, linha_inserida):
+    """Aumenta em um as referências A1 que apontam para linhas deslocadas."""
+    padrao = re.compile(r"(?<![A-Za-z0-9_])(\$?[A-Z]{1,3}\$?)(\d+)")
+
+    def substituir(match):
+        numero = int(match.group(2))
+        return match.group(1) + str(numero + 1 if numero >= linha_inserida else numero)
+
+    return padrao.sub(substituir, formula)
+
+
+def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
+    """Insere uma linha Orçamentos abaixo de Demais, copiando formato e fórmulas."""
+    estrutura = _localizar_estrutura(raiz, compartilhadas)
+    if estrutura is None:
+        return False
+    linhas, _quantidade_mes, por_categoria = estrutura
+    if "__orcamento__" in por_categoria:
+        return False
+    if not any(por_mes.get("__orcamento__", 0)
+               for por_mes in contagens.values()):
+        return False
+    demais = por_categoria.get("__demais__")
+    if not demais:
+        return False
+    linha_fonte = demais[1]
+    indice_insercao = int(linha_fonte.get("r")) + 1
+    dados = raiz.find(_q("sheetData"))
+    linhas_existentes = list(dados.findall(_q("row")))
+
+    # Desloca primeiro as linhas originais abaixo do ponto de inserção.
+    for linha in linhas_existentes:
+        numero = int(linha.get("r", "0"))
+        if numero < indice_insercao:
+            continue
+        novo_numero = numero + 1
+        linha.set("r", str(novo_numero))
+        for celula in linha.findall(_q("c")):
+            ref = celula.get("r", "")
+            match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
+            if match:
+                celula.set("r", match.group(1) + str(int(match.group(2)) + 1))
+            formula = celula.find(_q("f"))
+            if formula is not None and formula.text:
+                formula.text = _ajustar_referencias_formula(formula.text, indice_insercao)
+
+    nova = deepcopy(linha_fonte)
+    nova.set("r", str(indice_insercao))
+    coluna_rotulo = None
+    for celula in nova.findall(_q("c")):
+        ref = celula.get("r", "")
+        match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
+        if not match:
+            continue
+        coluna, linha = match.groups()
+        celula.set("r", coluna + str(indice_insercao))
+        if _categoria_linha(_texto_celula(celula, compartilhadas)) == "__demais__":
+            coluna_rotulo = coluna
+        formula = celula.find(_q("f"))
+        if formula is not None and formula.text:
+            origem = f"{coluna}{linha}"
+            destino = f"{coluna}{indice_insercao}"
+            try:
+                formula.text = Translator(formula.text, origin=origem).translate_formula(destino)
+            except Exception:
+                pass
+            formula.text = _ajustar_referencias_formula(formula.text, indice_insercao)
+    if coluna_rotulo is None:
+        return False
+    celula_rotulo = next((c for c in nova.findall(_q("c"))
+                          if c.get("r") == f"{coluna_rotulo}{indice_insercao}"), None)
+    if celula_rotulo is None:
+        return False
+    celula_rotulo.attrib.pop("t", None)
+    for filho in list(celula_rotulo):
+        celula_rotulo.remove(filho)
+    celula_rotulo.set("t", "inlineStr")
+    inline = ET.SubElement(celula_rotulo, _q("is"))
+    ET.SubElement(inline, _q("t")).text = "Orçamentos"
+
+    atualizadas = [linha for linha in dados.findall(_q("row"))]
+    atualizadas.append(nova)
+    atualizadas.sort(key=lambda linha: int(linha.get("r", "0")))
+    for linha in list(dados.findall(_q("row"))):
+        dados.remove(linha)
+    dados.extend(atualizadas)
+
+    # Atualiza dimensões e referências de intervalos mantidas nesta aba.
+    dimension = raiz.find(_q("dimension"))
+    if dimension is not None and dimension.get("ref"):
+        dimension.set("ref", _ajustar_intervalo(dimension.get("ref"), indice_insercao))
+    for elemento in raiz.iter():
+        if elemento is dimension or elemento.tag == _q("c") or elemento.tag == _q("f"):
+            continue
+        for atributo in ("ref", "sqref"):
+            valor = elemento.get(atributo)
+            if valor:
+                elemento.set(atributo, _ajustar_intervalo(valor, indice_insercao))
+    return True
+
+
+def _ajustar_intervalo(valor, linha_inserida):
+    """Desloca limites de intervalos A1 no XML ao inserir uma linha."""
+    padrao = re.compile(r"(?<![A-Za-z0-9_])(\$?[A-Z]{1,3}\$?)(\d+)")
+
+    def substituir(match):
+        numero = int(match.group(2))
+        return match.group(1) + str(numero + 1 if numero >= linha_inserida else numero)
+
+    return padrao.sub(substituir, valor)
+
+
+def _atualizar_aba(zipfile, caminho, contagens, meses, *, secao=None,
+                   original_xml=None):
+    original = original_xml if original_xml is not None else zipfile.read(caminho)
     raiz = ET.fromstring(original)
     compartilhadas = _compartilhadas(zipfile)
-    estrutura = _localizar_estrutura(raiz, compartilhadas)
+    if secao is None:
+        _inserir_linha_orcamentos(raiz, compartilhadas, contagens)
+    estrutura = _localizar_estrutura(raiz, compartilhadas, secao=secao)
     if estrutura is None:
         return None, "", {}, {}, set()
     linhas, quantidade_mes, por_categoria = estrutura
@@ -406,11 +575,8 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
         linha_mes = linhas_por_numero
         for categoria, (numero, linha) in por_categoria.items():
             celula = _achar_celula(linha, coluna)
-            valor = contagens.get(mes, {}).get(categoria, 0)
-            if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
-                valor += contagens.get(mes, {}).get("__tele_psicologia__", 0)
-            if categoria == "__teleconsultas__" and "__triagem__" not in por_categoria:
-                valor += contagens.get(mes, {}).get("__triagem__", 0)
+            valor = _quantidade_categoria(
+                contagens.get(mes, {}), categoria, por_categoria)
             if valor:
                 _definir_numero(celula, valor)
             else:
@@ -419,12 +585,8 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
         # têm uma linha de quantidade no modelo e que, portanto, foram gravadas.
         total = 0
         for categoria in por_categoria:
-            valor = contagens.get(mes, {}).get(categoria, 0)
-            if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
-                valor += contagens.get(mes, {}).get("__tele_psicologia__", 0)
-            if categoria == "__teleconsultas__" and "__triagem__" not in por_categoria:
-                valor += contagens.get(mes, {}).get("__triagem__", 0)
-            total += valor
+            total += _quantidade_categoria(
+                contagens.get(mes, {}), categoria, por_categoria)
         totais_por_mes[mes] = total
     # O 77 Med declara namespaces adicionais usados por mc:Ignorable mesmo
     # quando não aparecem em tags editadas. Reutilizar o serializador do
@@ -436,7 +598,7 @@ def _atualizar_aba(zipfile, caminho, contagens, meses):
 
 def atualizar_frequencias(zipfile, abas, resultado):
     """Atualiza frequência e devolve ``(substituicoes, resumo)``."""
-    contagens, combo_ouro, ano, meses, meses_combo = _contagens(resultado)
+    contagens, combo_ouro, ano, meses, meses_combo, checkup_mulher = _contagens(resultado)
     if ano is None:
         return {}, {"ano": None, "meses": (), "abas": ()}
     substituicoes = {}
@@ -470,6 +632,26 @@ def atualizar_frequencias(zipfile, abas, resultado):
                         teleconsultas += triagem
                         triagem = 0
                     total_77med_por_mes[mes] = teleconsultas + triagem
+    # A tabela CHECK-UP MULHER é um recorte dos mesmos registros por Programa.
+    # Ela é atualizada no mesmo worksheet, mas seus totais não entram no total
+    # geral da tabela principal.
+    for bucket in ("padrao", "ubs"):
+        if not checkup_mulher.get(bucket):
+            continue
+        escolhido = _arquivo_frequencia(abas, preferir_ubs=bucket == "ubs")
+        if escolhido is None:
+            continue
+        nome, caminho = escolhido
+        xml, _caminho, sem_linha, _totais, _cats = _atualizar_aba(
+            zipfile, caminho, checkup_mulher[bucket],
+            set(checkup_mulher[bucket]), secao="CHECK-UP MULHER",
+            original_xml=substituicoes.get(caminho))
+        if xml is not None:
+            substituicoes[caminho] = xml
+            if nome not in atualizadas:
+                atualizadas.append(nome)
+            for categoria, quantidade in sem_linha.items():
+                sem_linha_total[categoria] += quantidade
     combo_aba = next((item for item in abas.values()
                       if normalizar(item[0]) == normalizar(_FREQUENCIA_COMBO_OURO_PARVI)), None)
     if combo_aba and meses_combo:

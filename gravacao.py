@@ -5,6 +5,7 @@ extensões, formas ou regras que a biblioteca não suporta), altera somente o XM
 das planilhas de destino e as referências das respectivas tabelas.
 """
 from copy import deepcopy
+from collections import defaultdict
 from datetime import date, datetime
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
-from openpyxl.utils.cell import column_index_from_string, get_column_letter, range_boundaries
+from openpyxl.utils.cell import (column_index_from_string, coordinate_from_string,
+                                 get_column_letter, range_boundaries)
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
 
 import mapeamento as m
@@ -428,6 +430,128 @@ def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
         texto.text = conteudo
 
 
+def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
+    """Planeja totais mensais de CRM e fórmulas anuais a partir das linhas importadas."""
+    from frequencia import _data_valor
+
+    contagens = defaultdict(int)
+    anos = []
+    for registro in list(resultado.atendimentos) + list(resultado.online):
+        data = _data_valor((registro.campos or {}).get("data"))
+        if data is None:
+            continue
+        anos.append(data.year)
+        contagens[(data.year, data.month)] += 1
+    if not anos:
+        return []
+    ano_atual = max(anos)
+    total_frequencia = (frequencia_resumo or {}).get("total_geral_por_mes", {})
+    meses = ("janeiro", "fevereiro", "marco", "abril", "maio", "junho",
+             "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
+    numero_mes = {normalizar(nome): idx for idx, nome in enumerate(meses, 1)}
+    updates = []
+    wb = load_workbook(relatorio, read_only=True, data_only=False)
+    try:
+        alvos = [nome for nome in wb.sheetnames
+                 if "indicadores mensais" in normalizar(nome)
+                 or normalizar(nome).strip() == "resumo anual"]
+        for nome in alvos:
+            ws = wb[nome]
+            cabecalhos = []
+            limite = min(ws.max_row or 0, 240)
+            largura = min(ws.max_column or 0, 40)
+            matriz = list(ws.iter_rows(min_row=1, max_row=limite,
+                                       max_col=largura, values_only=True))
+            for row_num, row in enumerate(matriz, 1):
+                meses_col = {}
+                anual_col = None
+                for col, valor in enumerate(row, 1):
+                    chave = normalizar(valor)
+                    if chave in numero_mes:
+                        meses_col[numero_mes[chave]] = col
+                    elif chave in {"anual", "ano"}:
+                        anual_col = col
+                if len(meses_col) >= 6:
+                    cabecalhos.append((row_num, meses_col, anual_col))
+            for row_num, row in enumerate(matriz, 1):
+                rotulo = normalizar(next((v for v in row[:5] if v not in (None, "")), ""))
+                if rotulo not in {"atendimentos totais", "atendimentos registrados crm",
+                                  "atendimentos registrados (crm)"}:
+                    continue
+                cab = next((item for item in reversed(cabecalhos)
+                            if item[0] < row_num), None)
+                if cab is None:
+                    continue
+                _header_row, meses_col, anual_col = cab
+                for mes in sorted(m for (ano, m) in contagens if ano == ano_atual):
+                    col = meses_col.get(mes)
+                    if col is None:
+                        continue
+                    detalhes = contagens[(ano_atual, mes)]
+                    if rotulo == "atendimentos totais":
+                        valor = detalhes  # será substituído por telefonia se ela foi anexada.
+                    else:
+                        valor = total_frequencia.get(mes)
+                        if valor is None or (valor == 0 and detalhes):
+                            valor = detalhes
+                    updates.append((nome, f"{get_column_letter(col)}{row_num}", int(valor)))
+                valor_anual = (row[anual_col - 1]
+                               if anual_col and anual_col <= len(row) else None)
+                if anual_col and not (isinstance(valor_anual, str)
+                                      and valor_anual.startswith("=")):
+                    colunas = [meses_col[m] for m in sorted(meses_col)]
+                    if len(colunas) >= 6:
+                        formula = FormulaExcel(
+                            f"SUM({get_column_letter(min(colunas))}{row_num}:"
+                            f"{get_column_letter(max(colunas))}{row_num})")
+                        updates.append((nome, f"{get_column_letter(anual_col)}{row_num}", formula))
+    finally:
+        wb.close()
+    return updates
+
+
+def _aplicar_updates_xml(zipfile, substituicoes, abas, updates, epoch,
+                         resolver_estilo_data):
+    """Aplica atualizações de indicadores em XML preservando as demais células."""
+    for aba, coord, valor in updates:
+        item = abas.get(normalizar(aba))
+        if not item:
+            continue
+        caminho = item[1]
+        xml = substituicoes.get(caminho, zipfile.read(caminho))
+        root = _xml_ler(xml)
+        celula = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
+        if celula is None:
+            letra, numero = coordinate_from_string(coord)
+            coluna = column_index_from_string(letra)
+            sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
+            linha = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
+                          if r.get("r") == str(numero)), None)
+            if linha is None:
+                linha = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
+                linhas = list(sheet_data.findall(_q(_NS_MAIN, "row"))) + [linha]
+                linhas.sort(key=lambda r: int(r.get("r", "0")))
+                for antiga in list(sheet_data):
+                    if antiga.tag == _q(_NS_MAIN, "row"):
+                        sheet_data.remove(antiga)
+                sheet_data.extend(linhas)
+            celula = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
+            existentes = linha.findall(_q(_NS_MAIN, "c"))
+            estilo = next((c.get("s") for c in existentes if c.get("s")), None)
+            if estilo:
+                celula.set("s", estilo)
+            existentes.append(celula)
+            existentes.sort(key=lambda c: column_index_from_string(
+                "".join(ch for ch in c.get("r", "") if ch.isalpha())))
+            for antiga in list(linha):
+                if antiga.tag == _q(_NS_MAIN, "c"):
+                    linha.remove(antiga)
+            linha.extend(existentes)
+        _atualizar_celula(celula, valor, epoch, resolver_estilo_data)
+        substituicoes[caminho] = _xml_serializar(root, xml)
+    return substituicoes
+
+
 def _celula_tem_conteudo(celula):
     for filho in list(celula):
         nome = filho.tag.rsplit("}", 1)[-1]
@@ -720,7 +844,48 @@ def _atualizar_planilha_em_fluxo(zipfile, caminho, info, registros, destino, epo
             novo_trecho = texto[:referencia.start(2)] + atualizada + texto[referencia.end(2):]
             antes = antes[:dimension.start(1)] + novo_trecho.encode("utf-8") + antes[dimension.end(1):]
 
-    conteudo = antes + b"".join(faltantes) + depois
+    if faltantes:
+        # XLSB convertidos podem conter uma cauda de milhares de linhas vazias
+        # pré-formatadas e lacunas entre linhas já existentes. Mescla as novas
+        # linhas individualmente no ponto ordenado; anexá-las após a última linha
+        # já existente deixa índices repetidos/desordenados e leitores ignoram
+        # registros depois de um índice superior.
+        inicio_dados = antes.find(b"<sheetData")
+        fim_abertura = antes.find(b">", inicio_dados)
+        posicao = fim_abertura + 1 if inicio_dados >= 0 and fim_abertura >= 0 else 0
+        faltantes_por_numero = [
+            (numero, linhas_novas[numero])
+            for numero in sorted(linhas_novas) if numero not in substituidas
+        ]
+        indice_faltante = 0
+        partes_ordenadas = []
+        cursor_ordenado = 0
+        while posicao > 0:
+            linha = abertura_linha(antes, posicao, len(antes))
+            if linha is None:
+                break
+            inicio, abertura_fim, numero, vazia = linha
+            if (indice_faltante < len(faltantes_por_numero)
+                    and faltantes_por_numero[indice_faltante][0] < numero):
+                partes_ordenadas.append(antes[cursor_ordenado:inicio])
+                cursor_ordenado = inicio
+                while (indice_faltante < len(faltantes_por_numero)
+                       and faltantes_por_numero[indice_faltante][0] < numero):
+                    partes_ordenadas.append(faltantes_por_numero[indice_faltante][1])
+                    indice_faltante += 1
+            if vazia:
+                fim = abertura_fim
+            else:
+                fim = fim_linha(antes, abertura_fim, len(antes))
+                if fim is None:
+                    break
+            partes_ordenadas.append(antes[cursor_ordenado:fim])
+            cursor_ordenado = fim
+            posicao = fim
+        partes_ordenadas.append(antes[cursor_ordenado:])
+        partes_ordenadas.extend(xml for _, xml in faltantes_por_numero[indice_faltante:])
+        antes = b"".join(partes_ordenadas)
+    conteudo = antes + depois
     alteracoes = {caminho: conteudo}
     arquivo_tabela = _arquivo_tabela(zipfile, caminho, info.tabela) if info.tabela else None
     if arquivo_tabela:
@@ -838,6 +1003,12 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                 origem_zip, abas, resultado)
             substituicoes.update(frequencia_xml)
             resultado.frequencia = frequencia_resumo
+            updates_volume = _planejar_indicadores_volume(
+                relatorio_gravacao, resultado, frequencia_resumo)
+            indicadores_xml = _aplicar_updates_xml(
+                origem_zip, substituicoes, abas, updates_volume, epoch,
+                resolver_estilo_data)
+            substituicoes.update(indicadores_xml)
             rotulos_frequencia = {
                 "estorno": "Estorno",
                 "__teleconsultas__": "Teleconsultas",
@@ -853,7 +1024,7 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                     f"O modelo não possui linha para '{rotulo}'; "
                     f"{quantidade} ocorrência(s) não foram contabilizadas na frequência."
                 ))
-            if frequencia_xml and "xl/calcChain.xml" in origem_zip.namelist():
+            if (frequencia_xml or indicadores_xml) and "xl/calcChain.xml" in origem_zip.namelist():
                 # As células de quantidade podem deixar de ser fórmulas. O
                 # calcChain original passa então a apontar para fórmulas que
                 # já não existem; removê-lo é o comportamento recomendado do

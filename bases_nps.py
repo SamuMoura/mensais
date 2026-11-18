@@ -698,8 +698,6 @@ def _updates_indicadores_benemed(relatorio, periodo):
             linhas.setdefault("registros", idx + 1)
         elif label.startswith("nps"):
             linhas.setdefault("nps", idx + 1)
-        elif "satisfacao geral" in label:
-            linhas.setdefault("satisfacao", idx + 1)
         elif "reclamacoes procedentes" in label:
             linhas.setdefault("reclamacoes", idx + 1)
         elif "atendimentos totais" in label:
@@ -714,9 +712,6 @@ def _updates_indicadores_benemed(relatorio, periodo):
     if "nps" in linhas:
         formulas.append((aba, f"{col}{linhas['nps']}",
                          FormulaPlanejada(f"'NPS e CSAT'!{col}10")))
-    if "satisfacao" in linhas:
-        formulas.append((aba, f"{col}{linhas['satisfacao']}",
-                         FormulaPlanejada(f"'NPS e CSAT'!{col}19")))
     if "reclamacoes" in linhas:
         formulas.append((aba, f"{col}{linhas['reclamacoes']}",
                          FormulaPlanejada(f"'Reclamações'!{col}10")))
@@ -724,7 +719,7 @@ def _updates_indicadores_benemed(relatorio, periodo):
 
 
 def _updates_slas_mok(relatorio, periodo, aba_resumo, nps_row, satisfacao_row):
-    """Vincula NPS e Satisfação Geral do MOK à aba mensal de SLAs."""
+    """Vincula o NPS do MOK à aba mensal de SLAs; satisfação fica manual."""
     wb = abrir_excel(relatorio)
     try:
         aba = next((nome for nome in wb.sheet_names
@@ -827,76 +822,12 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
         else:
             avisos.append("NPS/CSAT: coluna Anual não localizada; totais anuais não foram reescritos.")
 
-        # Mantém a regra histórica de selecionar CSAT somente quando o bloco é
-        # inequívoco; o NPS Geral/RMS Geral não é candidato à gravação.
-        csat_blocks = []
-        for r, row in enumerate(matriz):
-            csat_months = _meses_linha(row)
-            if len(csat_months) < 6:
-                continue
-            labels = {}
-            for rr in range(r + 1, min(len(matriz), r + 10)):
-                label = _rotulo(matriz[rr])
-                if "satisfacao" not in label:
-                    continue
-                if "atendimento" in label and "telemedicina" not in label:
-                    labels.setdefault("atendimento", rr)
-                if "credenciado" in label or "rede credenciada" in label:
-                    labels.setdefault("credenciado", rr)
-                if "telemedicina" in label and "satisfacao geral" not in label:
-                    labels.setdefault("telemedicina", rr)
-            if "atendimento" in labels and "credenciado" in labels:
-                context = " ".join(_rotulo(matriz[k]) for k in range(max(0, r - 3), r + 1))
-                csat_blocks.append((r, csat_months, labels,
-                                    bool(tag and tag in _compacto(context))))
-        csat = [item for item in csat_blocks if item[3]]
-        if not csat and len(csat_blocks) == 1:
-            csat = csat_blocks
-        if len(csat) == 1:
-            csat_header, csat_months, csat_rows, _tagged = csat[0]
-            csat_col = csat_months.get(mes)
-            satisfacao_geral = next((rr for rr in range(
-                csat_header + 1, min(len(matriz), csat_header + 12))
-                if "satisfacao geral" in _rotulo(matriz[rr])), None)
-            if csat_col:
-                for chave in ("atendimento", "credenciado"):
-                    valor = metricas.get(f"csat_{chave}")
-                    if valor is not None:
-                        coord = f"{get_column_letter(csat_col)}{csat_rows[chave] + 1}"
-                        # As tabelas de resumo apresentam CSAT em pontos percentuais:
-                        # escala de 1–5 convertida por (nota * 2) * 10.
-                        updates.append((aba, coord, valor * 20))
-                if "telemedicina" in csat_rows:
-                    col_cs = get_column_letter(csat_col)
-                    linha_atendimento = csat_rows["atendimento"] + 1
-                    linha_credenciado = csat_rows["credenciado"] + 1
-                    linha_telemedicina = csat_rows["telemedicina"] + 1
-                    updates.append((
-                        aba,
-                        f"{col_cs}{linha_telemedicina}",
-                        formula_excel(
-                            f'IF(COUNT({col_cs}{linha_atendimento},'
-                            f'{col_cs}{linha_credenciado})=2,'
-                            f'AVERAGE({col_cs}{linha_atendimento},'
-                            f'{col_cs}{linha_credenciado}),"")'
-                        ),
-                    ))
-                if satisfacao_geral is not None:
-                    linhas_indices = sorted(csat_rows.values())
-                    if linhas_indices:
-                        primeira = get_column_letter(csat_col) + str(linhas_indices[0] + 1)
-                        ultima = get_column_letter(csat_col) + str(linhas_indices[-1] + 1)
-                        updates.append((aba,
-                                        f"{get_column_letter(csat_col)}{satisfacao_geral + 1}",
-                                        formula_excel(
-                                            f'IFERROR(AVERAGE({primeira}:{ultima}),"")')))
-                        if _eh_mok(selecao):
-                            updates.extend(_updates_slas_mok(
-                                relatorio, periodo, aba, nps_row, satisfacao_geral + 1))
-            else:
-                avisos.append(f"NPS/CSAT: mês {_mes_nome(mes)} não localizado no bloco CSAT.")
-        else:
-            avisos.append("NPS/CSAT: bloco CSAT específico/único não identificado; CSAT do resumo permaneceu inalterado.")
+        # CSAT e NPS geral são preenchidos por agente. O app continua
+        # atualizando os blocos específicos de NPS e os detalhes da pesquisa.
+        avisos.append("CSAT: o resumo permanece manual e não foi atualizado pelo aplicativo.")
+        if _eh_mok(selecao):
+            updates.extend(_updates_slas_mok(
+                relatorio, periodo, aba, nps_row, None))
 
         if _eh_benemed(selecao):
             updates.extend(_updates_indicadores_benemed(relatorio, periodo))
@@ -1106,10 +1037,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     nps = ((promotores - detratores) / len(valid_nps)) if valid_nps else None
     if not valid_nps:
         resultado.avisos.append("NPS/CSAT: nenhuma nota NPS válida; indicador será exibido em branco, não como zero.")
-    if not csat_a:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Atendimento válida; CSAT será exibido em branco.")
-    if not csat_c:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Credenciado válida; CSAT será exibido em branco.")
     # O Total Geral da competência é o denominador acordado para todos os
     # blocos específicos; em 77MED, ``referencia`` já é Orientação + Teleconsultas.
     tentativas = (bloco_resumo["referencia"]["valor"]

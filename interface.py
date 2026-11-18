@@ -16,6 +16,10 @@ from relatorio_resumido import (
     DESTINOS as DESTINOS_RESUMIDO, extrair_clientes,
     gravar_relatorio_resumido, validar_arquivos_resumido,
 )
+from relatorio_lebes_pet import (
+    PROGRAMA_PADRAO, competencias_lebes_pet, gravar_relatorio_mensal_com_pet, simular_lebes_pet,
+    validar_arquivos_lebes_pet,
+)
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
 from validacao import entradas_inalteradas, validar
@@ -79,6 +83,24 @@ def _milhar(n):
 
 def _abreviar(texto, limite=26):
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
+
+
+def _snapshot_arquivos(caminhos):
+    """Assina metadados das entradas da interface, mantendo vazios opcionais como None."""
+    resultado = []
+    try:
+        for caminho in caminhos:
+            if not caminho:
+                resultado.append(None)
+                continue
+            arquivo = Path(caminho).expanduser().resolve(strict=True)
+            stat = arquivo.stat()
+            if not arquivo.is_file():
+                return None
+            resultado.append((str(arquivo), stat.st_size, stat.st_mtime_ns))
+    except OSError:
+        return None
+    return tuple(resultado)
 
 
 def _recurso(nome):
@@ -270,6 +292,28 @@ class App(ttk.Frame):
         self.var_resumido_base = tk.StringVar()
         self.var_resumido_modelo = tk.StringVar()
         self.var_validacao_resumido = tk.StringVar(value="Arquivos ainda não validados.")
+        self.var_pet_base = tk.StringVar()
+        self.var_pet_saida = tk.StringVar()
+        self.var_pet_modelo = tk.StringVar()
+        self.var_pet_acionamentos = tk.StringVar()
+        self.var_pet_reclamacoes = tk.StringVar()
+        self.var_pet_telefonia = tk.StringVar()
+        self.var_pet_cliente = tk.StringVar()
+        self.var_pet_grupo = tk.StringVar()
+        self.var_pet_mes = tk.StringVar()
+        self.var_pet_status = tk.StringVar(value="Selecione os arquivos mensais para validar.")
+        self._pet_validado = False
+        self._pet_info = None
+        self._pet_snapshot = None
+        self._pet_snapshot_entradas = None
+        self._pet_validacao_mensal = None
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._pet_tree = None
+        self._pet_catalogo = None
+        self._pet_clientes_por_rotulo = {}
+        self._pet_grupos_por_rotulo = {}
+        self._pet_rotulos_clientes = []
         self._resumido_validado = False
         self._resumido_snapshot = None
         self._resumido_info = None
@@ -361,6 +405,10 @@ class App(ttk.Frame):
         self._montar_pagina_resumido(self.tab_resumido)
         self.tab_resumido.grid(row=0, column=0, sticky="nsew")
         self.tab_resumido.grid_remove()
+        self.tab_pet = tk.Frame(self._conteudo, bg=FUNDO)
+        self._montar_pagina_pet(self.tab_pet)
+        self.tab_pet.grid(row=0, column=0, sticky="nsew")
+        self.tab_pet.grid_remove()
         self._navegar("Relatório Mensal")
 
     # ------------------------------------------------------------ construção
@@ -389,6 +437,7 @@ class App(ttk.Frame):
         itens_menu = (
             ("▤", "Relatório Mensal"),
             ("▦", "Relatório Resumido"),
+            ("🐶", "Assistência Pet"),
             ("◷", "Histórico"),
             ("⚙", "Configurações"),
             ("?", "Ajuda"),
@@ -397,8 +446,12 @@ class App(ttk.Frame):
             fundo = LATERAL
             item = tk.Frame(lateral, bg=fundo, cursor="hand2")
             item.pack(fill="x", padx=14, pady=3)
-            icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO, width=2, cursor="hand2",
-                                 font=(FONTE_SIMBOLOS, 14))
+            if nome == "Assistência Pet":
+                icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
+                                     width=2, cursor="hand2", font=("Segoe UI Emoji", 14))
+            else:
+                icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
+                                     width=2, cursor="hand2", font=(FONTE_SIMBOLOS, 14))
             icone_lbl.pack(side="left", padx=(12, 6), pady=10)
             nome_lbl = tk.Label(item, text=nome, bg=fundo, fg=BRANCO, cursor="hand2",
                                 font=(FONTE, 10 if "Relatório" in nome else 11))
@@ -417,11 +470,18 @@ class App(ttk.Frame):
             return
         if nome in {"Início", "Relatório Mensal"}:
             self.tab_resumido.grid_remove()
+            self.tab_pet.grid_remove()
             self.tab_mensal.grid()
             nome_ativo = "Relatório Mensal"
         elif nome == "Relatório Resumido":
             self.tab_mensal.grid_remove()
+            self.tab_pet.grid_remove()
             self.tab_resumido.grid()
+            nome_ativo = nome
+        elif nome == "Assistência Pet":
+            self.tab_mensal.grid_remove()
+            self.tab_resumido.grid_remove()
+            self.tab_pet.grid()
             nome_ativo = nome
         else:
             messagebox.showinfo(TITULO, f"A área “{nome}” ainda não está disponível nesta versão.")
@@ -530,6 +590,706 @@ class App(ttk.Frame):
                        "não gera relatório."),
                  bg=FUNDO, fg=CINZA, font=(FONTE, 9), wraplength=850, justify="left"
                  ).grid(row=4, column=0, sticky="w", pady=(10, 0))
+
+    def _montar_pagina_pet(self, pai):
+        area = AreaRolavel(pai, FUNDO)
+        area.pack(fill="both", expand=True)
+        pagina = tk.Frame(area.conteudo, bg=FUNDO)
+        pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
+        pagina.columnconfigure(0, weight=1)
+        tk.Label(pagina, text="Relatório Mensal — Lojas Lebes | Assistência Pet",
+                 bg=FUNDO, fg=TEXTO, font=(FONTE, 20, "bold")).grid(
+                     row=0, column=0, sticky="w")
+        tk.Label(
+            pagina,
+            text=("Processa ACIONAMENTOS, Reclamações e Telefonia opcional no fluxo mensal RMS, "
+                  "além dos reembolsos Pet. O NPS/CSAT geral continua manual. "
+                  "A competência Pet é definida por Dt Pagto."),
+            bg=FUNDO, fg=CINZA, font=(FONTE, 10), wraplength=980, justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(4, 14))
+
+        card, corpo = self._cartao(
+            pagina, "1", "Arquivos de entrada",
+            "ACIONAMENTOS é obrigatório; Telefonia e Reclamações são opcionais. "
+            "Selecione também o relatório de qualidade e a exportação Análises Sinistros.")
+        card.grid(row=2, column=0, sticky="ew")
+        corpo.columnconfigure(0, weight=1)
+        self._linha_arquivo(corpo, 0, "Relatório de qualidade", "Modelo mensal da Lojas Lebes (.xlsb/.xlsx)",
+                            self.var_pet_modelo, self._escolher_pet_modelo)
+        self._linha_arquivo(corpo, 1, "ACIONAMENTOS", "Base principal obrigatória (.xlsx/.xlsm/.xlsb)",
+                            self.var_pet_acionamentos, self._escolher_pet_acionamentos)
+        self._linha_arquivo(corpo, 2, "Telefonia", "Opcional — indicadores telefônicos mensais",
+                            self.var_pet_telefonia, self._escolher_pet_telefonia)
+        self._linha_arquivo(corpo, 3, "Reclamações", "Opcional — base para a aba Base Reclamações",
+                            self.var_pet_reclamacoes, self._escolher_pet_reclamacoes)
+        self._linha_arquivo(corpo, 4, "Análises Sinistros — Assistência Pet",
+                            "Base mensal de reembolsos (.xlsx/.xlsm)",
+                            self.var_pet_base, self._escolher_pet_base)
+        self._linha_arquivo(corpo, 5, "Salvar resultado como",
+                            "Destino da cópia mensal final (.xlsx)",
+                            self.var_pet_saida, self._escolher_pet_saida)
+
+        card, corpo = self._cartao(
+            pagina, "2", "Cliente e competência",
+            "Carregue os clientes da base ACIONAMENTOS e selecione explicitamente o cliente e o grupo, se solicitado.")
+        card.grid(row=3, column=0, sticky="ew", pady=(14, 0))
+        corpo.columnconfigure(0, weight=1)
+        linha_cliente = tk.Frame(corpo, bg=BRANCO)
+        linha_cliente.grid(row=0, column=0, sticky="ew")
+        linha_cliente.columnconfigure(1, weight=1)
+        tk.Label(linha_cliente, text="Cliente", bg=BRANCO, fg=TEXTO,
+                 font=(FONTE, 10, "bold")).grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.cb_pet_cliente = ttk.Combobox(
+            linha_cliente, textvariable=self.var_pet_cliente, font=(FONTE, 10))
+        self.cb_pet_cliente.grid(row=0, column=1, sticky="ew")
+        self.cb_pet_cliente.bind("<KeyRelease>", self._filtrar_clientes_pet)
+        self.cb_pet_cliente.bind("<<ComboboxSelected>>", self._cliente_pet_escolhido)
+        self.btn_pet_carregar = ttk.Button(
+            linha_cliente, text="Carregar clientes", style="Contorno.TButton",
+            command=self._carregar_clientes_pet)
+        self.btn_pet_carregar.grid(row=0, column=2, padx=(10, 0))
+        self.cb_pet_grupo = ttk.Combobox(
+            corpo, textvariable=self.var_pet_grupo, state="disabled", font=(FONTE, 10))
+        self.cb_pet_grupo.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        self.cb_pet_grupo.bind("<<ComboboxSelected>>", self._pet_selecao_alterada)
+        self.lbl_pet_cliente_info = tk.Label(
+            corpo, text="Carregue clientes para selecionar o cliente do relatório.",
+            bg=BRANCO, fg=CINZA, font=(FONTE, 9), anchor="w", justify="left", wraplength=980)
+        self.lbl_pet_cliente_info.grid(row=2, column=0, sticky="ew", pady=(7, 0))
+        linha_competencia = tk.Frame(corpo, bg=BRANCO)
+        linha_competencia.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        tk.Label(linha_competencia, text="Competência de pagamento Pet",
+                 bg=BRANCO, fg=TEXTO, font=(FONTE, 10, "bold")).pack(side="left", padx=(0, 8))
+        self.cbo_pet_mes = ttk.Combobox(
+            linha_competencia, textvariable=self.var_pet_mes, state="readonly", width=12, values=())
+        self.cbo_pet_mes.pack(side="left")
+
+        card, corpo = self._cartao(
+            pagina, "3", "Processamento",
+            "Valide os arquivos, simule para revisar os totais e gere uma única nova cópia XLSX.")
+        card.grid(row=4, column=0, sticky="ew", pady=(14, 0))
+        acoes = tk.Frame(corpo, bg=BRANCO)
+        acoes.pack(fill="x")
+        self.btn_pet_validar = ttk.Button(
+            acoes, text="Validar arquivos", style="Contorno.TButton", command=self._validar_pet)
+        self.btn_pet_validar.pack(side="left")
+        self.btn_pet_simular = ttk.Button(
+            acoes, text="Simular processamento", style="Suave.TButton",
+            command=self._simular_pet, state="disabled")
+        self.btn_pet_simular.pack(side="left", padx=(10, 0))
+        self.btn_pet_gerar = ttk.Button(
+            acoes, text="Gravar nova cópia XLSX", style="Primario.TButton",
+            command=self._gerar_pet, state="disabled")
+        self.btn_pet_gerar.pack(side="right")
+        self.lbl_pet_status = tk.Label(
+            corpo, textvariable=self.var_pet_status, bg=BRANCO, fg=CINZA,
+            font=(FONTE, 9), anchor="w", justify="left", wraplength=980)
+        self.lbl_pet_status.pack(fill="x", pady=(10, 0))
+        tk.Label(
+            corpo,
+            text=("REVISÃO OBRIGATÓRIA: os registros de Reembolsos Pet recebem Programa = PET LEBES. "
+                  "O agente deve conferir e corrigir o plano no sistema antes de finalizar."),
+            bg=AMARELO_CLARO, fg=VINHO_ESCURO, font=(FONTE, 10, "bold"),
+            wraplength=980, justify="left", padx=12, pady=10,
+        ).pack(fill="x", pady=(10, 0))
+
+        card, corpo = self._cartao(
+            pagina, "4", "Resultado do processamento",
+            "Prévia agregada do processamento mensal e dos reembolsos Pet; sem nomes, CPFs ou números de sinistro.")
+        card.grid(row=5, column=0, sticky="nsew", pady=(14, 0))
+        pagina.rowconfigure(5, weight=1)
+        self._pet_tree = ttk.Treeview(
+            corpo, columns=("etapa", "indicador", "quantidade"), show="headings", height=10)
+        for col, titulo, largura, ancora in (
+                ("etapa", "Etapa", 190, "w"),
+                ("indicador", "Indicador", 560, "w"),
+                ("quantidade", "Quantidade", 130, "e")):
+            self._pet_tree.heading(col, text=titulo, anchor=ancora)
+            self._pet_tree.column(col, width=largura, minwidth=90, anchor=ancora)
+        self._pet_tree.pack(fill="both", expand=True)
+        self._pet_resultado_texto = tk.Text(
+            corpo, wrap="word", height=8, state="disabled", relief="flat",
+            bg="#FBFAFB", fg=TEXTO, font=(FONTE, 9), padx=10, pady=8,
+            highlightthickness=1, highlightbackground=BORDA)
+        self._pet_resultado_texto.pack(fill="both", expand=True, pady=(10, 0))
+        tk.Label(
+            pagina,
+            text=("Se já houver registros na competência Pet escolhida, a gravação será bloqueada para evitar "
+                  "duplicidade. O modelo e as bases originais não são alterados."),
+            bg=FUNDO, fg=CINZA, font=(FONTE, 9), wraplength=980, justify="left",
+        ).grid(row=6, column=0, sticky="w", pady=(10, 0))
+
+    def _escolher_pet_base(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a exportação mensal Análises Sinistros",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_pet_base.set(caminho)
+
+    def _escolher_pet_saida(self):
+        competencia = self._pet_competencia()
+        if competencia:
+            ano, mes = competencia
+        else:
+            agora = datetime.now()
+            ano, mes = agora.year, agora.month
+        sugestao = f"Relatorio-Mensal-Assistencia-Pet-{mes:02d}-{ano}.xlsx"
+        atual = self.var_pet_saida.get().strip()
+        kwargs = {"initialdir": str(Path(atual).expanduser().parent),
+                  "initialfile": Path(atual).name} if atual else {"initialfile": sugestao}
+        caminho = filedialog.asksaveasfilename(
+            title="Salvar resultado como", defaultextension=".xlsx", **kwargs,
+            filetypes=[("Pasta de Trabalho do Excel", "*.xlsx")])
+        if caminho:
+            self.var_pet_saida.set(caminho)
+
+    def _escolher_pet_modelo(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione o relatório de qualidade da Lojas Lebes",
+            filetypes=[("Relatórios Excel", "*.xlsb *.xlsx *.xlsm"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_pet_modelo.set(caminho)
+
+    def _escolher_pet_acionamentos(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base ACIONAMENTOS da competência",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_pet_acionamentos.set(caminho)
+
+    def _escolher_pet_telefonia(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base de Telefonia (opcional)",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_pet_telefonia.set(caminho)
+
+    def _escolher_pet_reclamacoes(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione a base de Reclamações (opcional)",
+            filetypes=[("Planilhas Excel", "*.xlsx *.xlsm *.xlsb"), ("Todos os arquivos", "*.*")])
+        if caminho:
+            self.var_pet_reclamacoes.set(caminho)
+
+    def _pet_arquivos_alterados(self, *_):
+        self._pet_validado = False
+        self._pet_info = None
+        self._pet_snapshot = None
+        self._pet_snapshot_entradas = None
+        self._pet_validacao_mensal = None
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._limpar_resultado_pet()
+        self.var_pet_status.set("Arquivos alterados; valide novamente.")
+        if hasattr(self, "lbl_pet_status"):
+            self.lbl_pet_status.configure(fg=CINZA)
+        if hasattr(self, "btn_pet_simular"):
+            self._atualizar_botoes_pet()
+
+    def _pet_base_alterada(self, *_):
+        self._pet_arquivos_alterados()
+        self.var_pet_mes.set("")
+        self.cbo_pet_mes.configure(values=())
+        caminho = self.var_pet_base.get().strip()
+        if not caminho:
+            self.var_pet_status.set("Selecione a base Análises Sinistros para carregar as competências.")
+            return
+        try:
+            esperado = str(Path(caminho).expanduser().resolve())
+        except OSError:
+            esperado = caminho
+        self.var_pet_status.set("Lendo as competências de Dt Pagto da base Pet…")
+
+        def tarefa():
+            try:
+                return True, competencias_lebes_pet(caminho)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(
+            tarefa, lambda resultado: self._pet_competencias_carregadas(esperado, resultado),
+            "Lendo competências da base Pet…", ao_falhar=self._erro_pet)
+
+    def _pet_competencias_carregadas(self, caminho_esperado, resultado):
+        atual = self.var_pet_base.get().strip()
+        try:
+            atual = str(Path(atual).expanduser().resolve())
+        except OSError:
+            pass
+        if caminho_esperado != atual:
+            return
+        sucesso, valor = resultado
+        if not sucesso:
+            self.var_pet_status.set("Não foi possível ler as competências da base Pet.")
+            self.lbl_pet_status.configure(fg=VERMELHO)
+            self._mostrar_detalhes_pet(f"Falha ao carregar as competências de Dt Pagto:\n\n{valor}")
+            messagebox.showerror(
+                TITULO, f"Assistência Pet — não foi possível carregar as competências:\n{valor}")
+            return
+        rotulos = [f"{mes:02d}/{ano}" for ano, mes in valor]
+        self.cbo_pet_mes.configure(values=rotulos)
+        if rotulos:
+            self.var_pet_mes.set(rotulos[-1])
+            self.var_pet_status.set(
+                f"{len(rotulos)} competência(s) encontrada(s) em Dt Pagto. Valide os demais arquivos para continuar.")
+            self.lbl_pet_status.configure(fg=AZUL)
+        else:
+            self.var_pet_status.set("Nenhuma competência válida foi encontrada na base Pet.")
+            self.lbl_pet_status.configure(fg=VERMELHO)
+        self._atualizar_botoes_pet()
+
+    def _pet_origem_alterada(self, *_):
+        self._pet_catalogo = None
+        self._pet_clientes_por_rotulo = {}
+        self._pet_grupos_por_rotulo = {}
+        self._pet_rotulos_clientes = []
+        self.var_pet_cliente.set("")
+        self.var_pet_grupo.set("")
+        if hasattr(self, "cb_pet_cliente"):
+            self.cb_pet_cliente.configure(values=())
+            self.cb_pet_grupo.configure(values=(), state="disabled")
+        self._pet_arquivos_alterados()
+
+    def _pet_selecao_alterada(self, *_):
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._limpar_resultado_pet()
+        if self._pet_validado:
+            self.var_pet_status.set("Cliente/grupo alterado; simule novamente.")
+        if hasattr(self, "btn_pet_simular"):
+            self._atualizar_botoes_pet()
+
+    def _pet_competencia_alterada(self, *_):
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._limpar_resultado_pet()
+        if self._pet_validado:
+            self.var_pet_status.set("Competência selecionada; simule para revisar os totais.")
+        if hasattr(self, "btn_pet_simular"):
+            self._atualizar_botoes_pet()
+
+    def _pet_caminhos(self):
+        return (
+            self.var_pet_modelo.get().strip(),
+            self.var_pet_acionamentos.get().strip(),
+            self.var_pet_telefonia.get().strip(),
+            self.var_pet_reclamacoes.get().strip(),
+            self.var_pet_base.get().strip(),
+        )
+
+    def _pet_assinatura_atual(self):
+        return _snapshot_arquivos(self._pet_caminhos())
+
+    def _pet_arquivos_inalterados(self):
+        if self._pet_snapshot_entradas is None:
+            return False
+        return self._pet_assinatura_atual() == self._pet_snapshot_entradas
+
+    def _limpar_resultado_pet(self):
+        if self._pet_tree is not None:
+            self._pet_tree.delete(*self._pet_tree.get_children())
+        area = getattr(self, "_pet_resultado_texto", None)
+        if area is not None:
+            area.configure(state="normal")
+            area.delete("1.0", "end")
+            area.configure(state="disabled")
+
+    def _mostrar_detalhes_pet(self, texto):
+        area = getattr(self, "_pet_resultado_texto", None)
+        if area is not None:
+            area.configure(state="normal")
+            area.delete("1.0", "end")
+            area.insert("1.0", texto)
+            area.configure(state="disabled")
+
+    def _carregar_clientes_pet(self):
+        origem = self.var_pet_acionamentos.get().strip()
+        if not origem:
+            messagebox.showwarning(TITULO, "Selecione primeiro o arquivo ACIONAMENTOS.")
+            return
+        self._executar(lambda: catalogar(origem), self._clientes_pet_carregados,
+                       "Lendo clientes de ACIONAMENTOS…", ao_falhar=self._erro_pet)
+
+    def _clientes_pet_carregados(self, catalogo):
+        self._pet_catalogo = catalogo
+        self._pet_clientes_por_rotulo = {
+            f"{c.rotulo}  ({c.total_selecionavel} registros)": c
+            for c in catalogo.ordenados()
+        }
+        self._pet_rotulos_clientes = list(self._pet_clientes_por_rotulo)
+        self.cb_pet_cliente.configure(values=self._pet_rotulos_clientes)
+        self.var_pet_cliente.set("")
+        self._configurar_grupos_pet(None)
+        texto = f"{len(catalogo.clientes)} clientes encontrados em {catalogo.total_registros} registros."
+        for rotulo, quantidade in catalogo.sem_relatorio.items():
+            texto += f" '{rotulo}' ({quantidade} registros) não gera relatório próprio e foi excluído."
+        if catalogo.sem_cliente:
+            texto += f" {catalogo.sem_cliente} linha(s) sem Cliente foram ignoradas."
+        self.lbl_pet_cliente_info.configure(text=texto + " Selecione explicitamente o cliente.")
+
+    def _filtrar_clientes_pet(self, evento):
+        if getattr(evento, "keysym", "") in ("Up", "Down", "Return", "Tab", "Escape", "Left", "Right"):
+            return
+        digitado = normalizar(self.var_pet_cliente.get())
+        valores = (self._pet_rotulos_clientes if not digitado else
+                   [rotulo for rotulo in self._pet_rotulos_clientes
+                    if digitado in normalizar(rotulo)])
+        self.cb_pet_cliente.configure(values=valores)
+
+    def _cliente_pet_escolhido(self, _evento=None):
+        self._configurar_grupos_pet(self._pet_clientes_por_rotulo.get(self.var_pet_cliente.get()))
+
+    def _configurar_grupos_pet(self, info):
+        self._pet_grupos_por_rotulo = {}
+        self.var_pet_grupo.set("")
+        if info is None:
+            self.cb_pet_grupo.configure(values=(), state="disabled")
+            self.var_pet_grupo.set(PLACEHOLDER_GRUPO_VAZIO)
+            self.lbl_pet_cliente_info.configure(text="Carregue clientes e escolha o cliente do relatório.")
+            return
+        if info.exige_grupo:
+            for grupo in grupos_do_cliente(info.chave):
+                rotulo = f"{grupo.nome}  ({info.grupos.get(grupo.nome, 0)} registros)"
+                self._pet_grupos_por_rotulo[rotulo] = grupo.nome
+            self.cb_pet_grupo.configure(values=list(self._pet_grupos_por_rotulo), state="readonly")
+            self.var_pet_grupo.set(PLACEHOLDER_GRUPO)
+            detalhe = (f" {info.sem_grupo} registro(s) sem grupo serão ignorados."
+                       if info.sem_grupo else "")
+            self.lbl_pet_cliente_info.configure(
+                text=f"{info.rotulo}: relatórios separados por contrato. Escolha o grupo.{detalhe}")
+        else:
+            self.cb_pet_grupo.configure(values=("Todos os contratos",), state="disabled")
+            self.var_pet_grupo.set("Todos os contratos")
+            self.lbl_pet_cliente_info.configure(
+                text=f"{info.rotulo}: relatório único com {len(info.contratos)} contrato(s) reunidos.")
+
+    def _selecao_pet(self):
+        info = self._pet_clientes_por_rotulo.get(self.var_pet_cliente.get())
+        if info is None:
+            return None
+        grupo = ""
+        if info.exige_grupo:
+            grupo = self._pet_grupos_por_rotulo.get(self.var_pet_grupo.get(), "")
+            if not grupo:
+                return None
+        return Selecao(info.chave, info.rotulo, grupo)
+
+    def _pet_competencia(self):
+        try:
+            mes, ano = self.var_pet_mes.get().split("/")
+            return int(ano), int(mes)
+        except (ValueError, TypeError):
+            return None
+
+    def _atualizar_botoes_pet(self):
+        ocupado = bool(self._ocupado)
+        validado = bool(self._pet_validado and self._pet_arquivos_inalterados())
+        competencia = self._pet_competencia()
+        selecao = self._selecao_pet()
+        existe = (self._pet_info or {}).get("destino", {}).get(
+            "linhas_existentes_por_competencia", {}).get(competencia, 0) if competencia else 0
+        if hasattr(self, "btn_pet_carregar"):
+            self.btn_pet_carregar.configure(state="disabled" if ocupado else "normal")
+        self.btn_pet_simular.configure(
+            state="normal" if validado and competencia and selecao and not ocupado else "disabled")
+        habilitado = (validado and selecao and self._pet_plano is not None
+                      and self._pet_resultado_mensal is not None and not ocupado
+                      and self._pet_plano.total > 0 and not existe)
+        self.btn_pet_gerar.configure(state="normal" if habilitado else "disabled")
+
+    def _validar_pet(self):
+        caminhos = self._pet_caminhos()
+        rotulos = ("Relatório de qualidade", "ACIONAMENTOS", "Telefonia", "Reclamações",
+                   "Análises Sinistros — Assistência Pet")
+        if not caminhos[0] or not caminhos[1] or not caminhos[4]:
+            messagebox.showwarning(
+                TITULO, "Selecione o relatório de qualidade, ACIONAMENTOS e a base Análises Sinistros Pet.")
+            return
+        extensoes = {".xlsx", ".xlsm", ".xlsb"}
+        erros = []
+        for rotulo, caminho in zip(rotulos, caminhos):
+            if not caminho:
+                continue
+            arquivo = Path(caminho).expanduser()
+            if not arquivo.is_file() or arquivo.suffix.lower() not in extensoes:
+                erros.append(f"{rotulo}: selecione um arquivo Excel existente ({', '.join(sorted(extensoes))}).")
+        if erros:
+            messagebox.showerror(TITULO, self._texto_erros(erros))
+            return
+        snapshot = _snapshot_arquivos(caminhos)
+        if snapshot is None:
+            messagebox.showerror(TITULO, "Uma ou mais entradas não puderam ser lidas. Verifique os arquivos.")
+            return
+        self._pet_arquivos_alterados()
+        self.var_pet_status.set("Validando o relatório mensal e as entradas da Assistência Pet…")
+
+        def tarefa():
+            try:
+                mensal = validar(caminhos[0], caminhos[1], None, somente_leitura=True)
+                for rotulo, caminho in (("Reclamações", caminhos[3]), ("Telefonia", caminhos[2])):
+                    if caminho and (not Path(caminho).is_file()
+                                    or Path(caminho).suffix.lower() not in extensoes):
+                        mensal.erros.append(
+                            f"{rotulo}: selecione um arquivo Excel existente (.xlsx, .xlsm ou .xlsb).")
+                if mensal.erros:
+                    return False, self._texto_erros(mensal.erros, mensal.avisos)
+                pet = validar_arquivos_lebes_pet(caminhos[0], caminhos[4])
+                if _snapshot_arquivos(caminhos) != snapshot:
+                    return False, "Uma ou mais entradas foram modificadas durante a validação. Tente novamente."
+                return True, (caminhos, mensal, pet, snapshot)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(tarefa, self._validacao_pet_concluida,
+                       "Validando o relatório mensal e as entradas Pet…", ao_falhar=self._erro_pet)
+
+    def _validacao_pet_concluida(self, resultado):
+        sucesso, valor = resultado
+        if not sucesso:
+            self._pet_validado = False
+            self._pet_info = None
+            self._pet_snapshot = None
+            self.var_pet_status.set("Validação não aprovada.")
+            self.lbl_pet_status.configure(fg=VERMELHO)
+            self._mostrar_detalhes_pet(f"Validação da Assistência Pet não aprovada:\n\n{valor}")
+            self._atualizar_botoes_pet()
+            messagebox.showerror(TITULO, f"Assistência Pet — validação não aprovada:\n{valor}")
+            return
+        caminhos, mensal, info, snapshot = valor
+        if (caminhos != self._pet_caminhos()
+                or snapshot != _snapshot_arquivos(self._pet_caminhos())):
+            self._pet_arquivos_alterados()
+            return
+        self._pet_info = info
+        self._pet_snapshot = info["assinaturas"]
+        self._pet_snapshot_entradas = snapshot
+        self._pet_validacao_mensal = mensal
+        self._pet_validado = True
+        meses = [f"{mes:02d}/{ano}" for ano, mes in info["competencias"]]
+        self.cbo_pet_mes.configure(values=meses)
+        ano, mes = info["competencia_padrao"]
+        self.var_pet_mes.set(f"{mes:02d}/{ano}")
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._limpar_resultado_pet()
+        self.var_pet_status.set(
+            f"Validação aprovada — relatório mensal e {info['quantidade_fonte_valida']:,} sinistro(s) Pet "
+            f"com Dt Pagto; {len(meses)} competência(s) disponível(is).".replace(",", "."))
+        self.lbl_pet_status.configure(fg=VERDE)
+        self._atualizar_botoes_pet()
+        avisos = list(mensal.avisos) + list(info["avisos"])
+        if avisos:
+            messagebox.showwarning(TITULO, "Validação aprovada com avisos:\n\n" + "\n".join(avisos))
+
+    def _simular_pet(self):
+        if not self._pet_validado or not self._pet_arquivos_inalterados():
+            messagebox.showwarning(TITULO, "Valide novamente os arquivos antes de simular.")
+            return
+        selecao = self._selecao_pet()
+        if selecao is None:
+            messagebox.showwarning(
+                TITULO, "Carregue os clientes e selecione explicitamente o cliente e o grupo, quando solicitado.")
+            return
+        competencia = self._pet_competencia()
+        if not competencia:
+            messagebox.showwarning(TITULO, "Escolha uma competência de pagamento.")
+            return
+        caminhos = self._pet_caminhos()
+        snapshot = self._pet_snapshot_entradas
+        modelo, acionamentos, telefonia, reclamacoes, base = caminhos
+        info = self._pet_info
+        validacao_mensal = self._pet_validacao_mensal
+        self._pet_plano = None
+        self._pet_resultado_mensal = None
+        self._limpar_resultado_pet()
+        self._atualizar_botoes_pet()
+        self.var_pet_status.set("Simulando o processamento mensal e a competência Pet…")
+
+        def tarefa():
+            try:
+                if _snapshot_arquivos(caminhos) != snapshot:
+                    raise ValueError("Uma ou mais entradas mudaram desde a validação. Valide novamente.")
+                mensal = self._simular_com_cache(
+                    modelo, acionamentos, None, selecao, validacao_mensal,
+                    (reclamacoes, telefonia, None))
+                pet = simular_lebes_pet(modelo, base, competencia, info_prevalidada=info)
+                if _snapshot_arquivos(caminhos) != snapshot:
+                    raise ValueError("Uma ou mais entradas foram modificadas durante a simulação.")
+                return True, (caminhos, selecao, competencia, snapshot, mensal, pet)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(tarefa, self._simulacao_pet_concluida,
+                       "Simulando o fluxo mensal Lebes Pet…", ao_falhar=self._erro_pet)
+
+    def _simulacao_pet_concluida(self, resultado):
+        sucesso, valor = resultado
+        if not sucesso:
+            self.var_pet_status.set("Simulação não concluída.")
+            self.lbl_pet_status.configure(fg=VERMELHO)
+            self._mostrar_detalhes_pet(f"Simulação da Assistência Pet não concluída:\n\n{valor}")
+            self._atualizar_botoes_pet()
+            messagebox.showerror(TITULO, f"Assistência Pet — não foi possível simular:\n{valor}")
+            return
+        caminhos, selecao, competencia, snapshot, mensal, plano = valor
+        if (caminhos != self._pet_caminhos()
+                or snapshot != _snapshot_arquivos(self._pet_caminhos())
+                or selecao != self._selecao_pet()
+                or competencia != self._pet_competencia()):
+            self._pet_plano = None
+            self._pet_resultado_mensal = None
+            self._limpar_resultado_pet()
+            self.var_pet_status.set("A simulação foi descartada: arquivos, cliente ou competência mudaram.")
+            self.lbl_pet_status.configure(fg=AMARELO)
+            self._atualizar_botoes_pet()
+            messagebox.showwarning(TITULO, "As entradas ou a seleção mudaram durante a simulação. Simule novamente.")
+            return
+        self._pet_resultado_mensal = mensal
+        ano, mes = plano.competencia
+        self._pet_plano = plano
+        tree = self._pet_tree
+        tree.delete(*tree.get_children())
+        extras = getattr(mensal, "bases_adicionais", None) or {}
+        linhas = [
+            ("Relatório Mensal", "Atendimentos", len(mensal.atendimentos)),
+            ("Relatório Mensal", "Consultas online", len(mensal.online)),
+            ("Relatório Mensal", "Agendamentos", len(mensal.agendamentos)),
+            ("Relatório Mensal", "Contatos ativos", len(mensal.contatos_ativos)),
+            ("Reclamações", "Registros", len(extras.get("reclamacoes", ()))),
+            ("Telefonia", "Indicadores/células atualizados", len(extras.get("updates_telefonia", ()))),
+            ("Assistência Pet", "Registros a importar", plano.total),
+        ]
+        linhas.extend(("Assistência Pet", categoria, plano.contagens_categorias.get(categoria, 0))
+                      for categoria in ("Consulta", "Consulta Especialista",
+                                        "Procedimentos Ambulatoriais", "Exame", "Cirurgia", "Internação"))
+        linhas.extend((
+            ("Assistência Pet", "Ignorados sem identificador", plano.ignorados_sem_id),
+            ("Assistência Pet", "Ignorados por Dt Pagto inválida", plano.ignorados_data_invalida),
+            ("Assistência Pet", "Já existentes na competência", plano.existentes_na_competencia),
+            ("Revisão", "Pendências RMS", len(mensal.pendencias)),
+        ))
+        for etapa, indicador, quantidade in linhas:
+            tree.insert("", "end", values=(etapa, indicador, str(quantidade).replace(",", ".")))
+        texto = formatar_resumo(mensal)
+        texto += (f"\n\nAssistência Pet — competência {mes:02d}/{ano}: {plano.total:,} registro(s) a importar. "
+                  f"Programa provisório = {PROGRAMA_PADRAO}.\n"
+                  f"Sinistros sem identificador: {plano.ignorados_sem_id}; "
+                  f"com Dt Pagto inválida: {plano.ignorados_data_invalida}; "
+                  f"já existentes: {plano.existentes_na_competencia}.".replace(",", "."))
+        if extras:
+            texto += (f"\n\nBases adicionais: {len(extras.get('reclamacoes', ())) } registro(s) detalhado(s) "
+                      f"de Reclamações e {len(extras.get('updates_telefonia', ())) } atualização(ões) de Telefonia.")
+        self._pet_resultado_texto.configure(state="normal")
+        self._pet_resultado_texto.delete("1.0", "end")
+        self._pet_resultado_texto.insert("1.0", texto)
+        self._pet_resultado_texto.configure(state="disabled")
+        status = (f"Simulação concluída — processamento mensal e {plano.total:,} registro(s) Pet "
+                  f"para {mes:02d}/{ano}. Revise o resultado antes de gravar.".replace(",", "."))
+        if plano.existentes_na_competencia:
+            status += " Já há dados nessa competência Pet; a gravação está bloqueada para evitar duplicidades."
+            self.lbl_pet_status.configure(fg=VERMELHO)
+        else:
+            self.lbl_pet_status.configure(fg=AMARELO)
+        self.var_pet_status.set(status)
+        self._atualizar_botoes_pet()
+
+    def _gerar_pet(self):
+        if (not self._pet_validado or self._pet_plano is None
+                or self._pet_resultado_mensal is None
+                or not self._pet_arquivos_inalterados()):
+            messagebox.showwarning(TITULO, "Valide e simule novamente antes de gerar a cópia.")
+            return
+        if self._pet_plano.existentes_na_competencia:
+            messagebox.showwarning(TITULO, "Há dados nessa competência; geração bloqueada para evitar duplicidades.")
+            return
+        selecao = self._selecao_pet()
+        if selecao is None:
+            messagebox.showwarning(TITULO, "Selecione explicitamente o cliente e o grupo, quando solicitado.")
+            return
+        competencia = self._pet_competencia()
+        ano, mes = competencia
+        caminho = self.var_pet_saida.get().strip()
+        if caminho:
+            caminho = str(Path(caminho).expanduser())
+            if Path(caminho).suffix.lower() != ".xlsx":
+                messagebox.showwarning(TITULO, "O resultado deve ser salvo com a extensão .xlsx.")
+                return
+        else:
+            sugestao = f"Relatorio-Mensal-Assistencia-Pet-{mes:02d}-{ano}.xlsx"
+            caminho = filedialog.asksaveasfilename(
+                title="Salvar a nova cópia do relatório mensal Lojas Lebes",
+                initialdir=str(Path(self.var_pet_modelo.get()).expanduser().parent),
+                initialfile=sugestao, defaultextension=".xlsx",
+                filetypes=[("Pasta de trabalho Excel", "*.xlsx")])
+        if not caminho:
+            return
+        substituir = Path(caminho).exists()
+        if substituir and not messagebox.askyesno(
+                TITULO, "O arquivo de saída já existe. Deseja substituí-lo?"):
+            return
+        self.var_pet_saida.set(caminho)
+        resumo = (
+            f"Cliente: {selecao.descricao}\n\n"
+            f"Relatório Mensal — Atendimentos: {len(self._pet_resultado_mensal.atendimentos)}; "
+            f"Consultas online: {len(self._pet_resultado_mensal.online)}; "
+            f"Agendamentos: {len(self._pet_resultado_mensal.agendamentos)}; "
+            f"Contatos ativos: {len(self._pet_resultado_mensal.contatos_ativos)}.\n"
+            f"Assistência Pet — {self._pet_plano.total} registro(s) em {mes:02d}/{ano}.\n"
+            "NPS/CSAT geral permanecerá manual.\n\nConfirmar processamento e gravação em uma única cópia XLSX?"
+        )
+        if not messagebox.askyesno(TITULO, resumo, icon="question"):
+            return
+        caminhos = self._pet_caminhos()
+        modelo, acionamentos, _telefonia, _reclamacoes, base = caminhos
+        snapshot = self._pet_snapshot_entradas
+        resultado_mensal = self._pet_resultado_mensal
+        assinatura_base_pet = self._pet_snapshot[1]
+        plano_simulado = self._pet_plano
+
+        def tarefa():
+            try:
+                if _snapshot_arquivos(caminhos) != snapshot:
+                    raise ValueError("Uma ou mais entradas mudaram desde a simulação. Simule novamente.")
+                mensal_gravado, pet_gravado = gravar_relatorio_mensal_com_pet(
+                    modelo, acionamentos, base, caminho, competencia,
+                    selecao=selecao, resultado_previo=resultado_mensal,
+                    sobrescrever=substituir,
+                    assinatura_base_pet_esperada=assinatura_base_pet,
+                )
+                if pet_gravado.total != plano_simulado.total:
+                    raise ValueError("A quantidade Pet gravada divergiu da simulação; confira a saída antes de usar.")
+                return True, (caminho, mensal_gravado, pet_gravado)
+            except Exception as exc:
+                return False, str(exc)
+
+        self._executar(tarefa, self._geracao_pet_concluida,
+                       "Gravando o processamento mensal e Pet em uma única cópia…",
+                       ao_falhar=self._erro_pet)
+
+    def _geracao_pet_concluida(self, resultado):
+        sucesso, valor = resultado
+        if not sucesso:
+            self.var_pet_status.set("Geração não concluída.")
+            self.lbl_pet_status.configure(fg=VERMELHO)
+            self._mostrar_detalhes_pet(f"Gravação da Assistência Pet não concluída:\n\n{valor}")
+            self._atualizar_botoes_pet()
+            messagebox.showerror(TITULO, f"Assistência Pet — não foi possível gravar o relatório:\n{valor}")
+            return
+        caminho, mensal, plano = valor
+        aviso = ("Programa foi gravado como PET LEBES. Revise e corrija o plano de cada registro "
+                 "no sistema antes de finalizar.")
+        if not any("B3" in item for item in plano.avisos):
+            aviso += " O mesmo lembrete foi inserido em B3 da aba Reembolsos Pet."
+        self.var_pet_status.set(
+            f"Cópia mensal gerada — {plano.total:,} registro(s) Pet para "
+            f"{plano.competencia[1]:02d}/{plano.competencia[0]}.".replace(",", "."))
+        self.lbl_pet_status.configure(fg=VERDE)
+        self._pet_resultado_mensal = mensal
+        self._atualizar_botoes_pet()
+        messagebox.showwarning(
+            TITULO,
+            f"Relatório mensal gerado com sucesso:\n{caminho}\n\n"
+            f"{plano.total:,} registro(s) Pet incluído(s).\n\n{aviso}".replace(",", "."))
 
     def _escolher_resumido_base(self):
         caminho = filedialog.askopenfilename(
@@ -976,6 +1736,13 @@ class App(ttk.Frame):
         for variavel in (self.var_cliente, self.var_grupo):
             variavel.trace_add("write", self._entrada_alterada)
         self.var_saida.trace_add("write", self._saida_alterada)
+        for variavel in (self.var_pet_modelo, self.var_pet_telefonia, self.var_pet_reclamacoes):
+            variavel.trace_add("write", self._pet_arquivos_alterados)
+        self.var_pet_base.trace_add("write", self._pet_base_alterada)
+        self.var_pet_acionamentos.trace_add("write", self._pet_origem_alterada)
+        for variavel in (self.var_pet_cliente, self.var_pet_grupo):
+            variavel.trace_add("write", self._pet_selecao_alterada)
+        self.var_pet_mes.trace_add("write", self._pet_competencia_alterada)
         self.var_origem.trace_add("write", self._origem_alterada)
         self.var_resumido_base.trace_add("write", self._base_resumido_alterada)
         self.var_resumido_modelo.trace_add("write", self._modelo_resumido_alterado)
@@ -1072,7 +1839,7 @@ class App(ttk.Frame):
         return Selecao(info.chave, info.rotulo, grupo)
 
     # ---------------------------------------------------- processamento em 2º plano
-    def _executar(self, tarefa, ao_concluir, mensagem):
+    def _executar(self, tarefa, ao_concluir, mensagem, ao_falhar=None):
         """Roda 'tarefa' fora da thread da janela (para não congelar com arquivos grandes).
 
         A tarefa não toca em widgets; o resultado volta para a thread principal.
@@ -1100,7 +1867,10 @@ class App(ttk.Frame):
             if tipo == "ok":
                 ao_concluir(valor)
             else:
-                self._tratar_erro(valor)
+                if ao_falhar is not None:
+                    ao_falhar(valor)
+                else:
+                    self._tratar_erro(valor)
 
         self.after(100, verificar)
 
@@ -1109,7 +1879,8 @@ class App(ttk.Frame):
         estado = "disabled" if ocupado else "normal"
         botoes = [self.btn_validar, self.btn_simular, self.btn_carregar]
         botoes.extend(getattr(self, nome) for nome in (
-            "btn_validar_resumido", "btn_carregar_clientes_resumido")
+            "btn_validar_resumido", "btn_carregar_clientes_resumido",
+            "btn_pet_validar", "btn_pet_carregar", "btn_pet_simular", "btn_pet_gerar")
             if hasattr(self, nome))
         for botao in botoes:
             botao.configure(state=estado)
@@ -1120,6 +1891,8 @@ class App(ttk.Frame):
             self.lbl_cliente_info.configure(text=mensagem)
         self._atualizar_botao_gravar()
         self._atualizar_botao_gerar_resumido()
+        if hasattr(self, "btn_pet_simular"):
+            self._atualizar_botoes_pet()
 
     def _tratar_erro(self, exc):
         self._resultado_pronto = False
@@ -1130,6 +1903,16 @@ class App(ttk.Frame):
             messagebox.showerror(TITULO, "Foram encontrados problemas. Veja os detalhes na aba Resumo.")
         else:
             self._falha_inesperada(exc)
+
+    def _erro_pet(self, exc):
+        """Mostra falhas do fluxo Pet na própria tela, sem direcionar à aba Resumo mensal."""
+        detalhe = self._texto_erros(exc.erros) if isinstance(exc, ErroValidacao) else str(exc)
+        self.var_pet_status.set("O processamento Pet não foi concluído. Consulte os detalhes abaixo.")
+        if hasattr(self, "lbl_pet_status"):
+            self.lbl_pet_status.configure(fg=VERMELHO)
+        self._mostrar_detalhes_pet(f"Falha no fluxo Assistência Pet:\n\n{detalhe}")
+        self._atualizar_botoes_pet()
+        messagebox.showerror(TITULO, f"Assistência Pet — ocorreu um erro:\n\n{detalhe}")
 
     # --------------------------------------------------------------- seleção
     def _escolher_relatorio(self):
@@ -1583,6 +2366,9 @@ def iniciar():
         raiz._rms_icon = carregar_imagem_ajustada(_recurso("RMS-logo.png"), 64)
         raiz.iconphoto(True, raiz._rms_icon)
     except tk.TclError:
-        pass
+        try:
+            raiz.iconbitmap(str(_recurso("RMS-logo.ico")))
+        except tk.TclError:
+            pass
     App(raiz)
     raiz.mainloop()

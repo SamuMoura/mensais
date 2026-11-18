@@ -572,7 +572,7 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
             from gravacao import FormulaExcel
             month_num = _mes_numero(mes_nome)
             formula_labels = {
-                "tmo", "nivel de servico", "nps", "satisfacao geral",
+                "tmo", "nivel de servico", "nps",
                 "% reclamacoes registradas",
             }
             if month_num and month_num > 1:
@@ -613,14 +613,9 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
                             updates.extend(planned)
                 finally:
                     wb_formula.close()
-        # Indicadores consolidados que ficam fora dos blocos de Telefonia:
-        # total de chamadas recebidas e o Total Geral da Frequência no CRM.
-        cliente_benemed = (
-            selecao.cliente == "benemed"
-            or (selecao.cliente.replace(" ", "") == "e+saude"
-                and normalizar(selecao.grupo) == "benemed")
-        )
-        if cliente_benemed and "ATENDIMENTO" in linhas_por_agente:
+        # Indicadores consolidados: com base telefônica anexada, total é a
+        # soma das chamadas; CRM recebe o Total Geral da Frequência.
+        if linhas_por_agente:
             indicadores = {
                 "atendimentos totais": sum(v["recebidas"] for v in linhas_por_agente.values()),
                 "atendimentos registrados (crm)": (_MARCADOR_TOTAL_FREQUENCIA,
@@ -796,6 +791,23 @@ def _frequencia_prevista(relatorio, resultado_principal):
     return resumo
 
 
+def _total_registros_mes(resultado, mes):
+    """Conta Atendimentos + Online no ano vigente para um fallback de CRM."""
+    from frequencia import _data_valor
+
+    registros = list(getattr(resultado, "atendimentos", ())) + list(
+        getattr(resultado, "online", ()))
+    datas = [_data_valor((registro.campos or {}).get("data"))
+             for registro in registros]
+    ano = (getattr(resultado, "frequencia", {}) or {}).get("ano")
+    if ano is None:
+        ano = max((data.year for data in datas if data is not None), default=None)
+    if ano is None:
+        return 0
+    return sum(1 for data in datas if data is not None
+               and data.year == ano and data.month == mes)
+
+
 def simular_bases_adicionais(relatorio, caminho_reclamacoes, caminho_telefonia, selecao,
                              caminho_nps=None, resultado_principal=None):
     """Lê e valida as bases opcionais; não altera nenhum arquivo."""
@@ -875,7 +887,9 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
                     and valor[0] == _MARCADOR_TOTAL_FREQUENCIA):
                 totais_mes = (getattr(resultado, "frequencia", {}) or {}).get(
                     "total_geral_por_mes", {})
-                valor = int(totais_mes.get(valor[1], 0))
+                total_frequencia = totais_mes.get(valor[1])
+                valor = int(total_frequencia if total_frequencia
+                            else _total_registros_mes(resultado, valor[1]))
             item = abas.get(normalizar(aba))
             if not item:
                 raise ValueError(f"A aba de indicadores '{aba}' não foi localizada no pacote XLSX.")

@@ -41,6 +41,16 @@ python main.py
 
 A gravação exige confirmação explícita; se o destino já existir, há uma segunda confirmação para substituí-lo. A aplicação não escreve sobre os arquivos de entrada.
 
+### Assistência Pet — Lojas Lebes
+
+1. Abra **Assistência Pet**, selecione o relatório de qualidade, a base **ACIONAMENTOS** e a exportação **Análises Sinistros**. Telefonia e Reclamações podem ser anexadas como entradas opcionais. Ao selecionar a base de sinistros, as competências de **Dt Pagto** são lidas imediatamente — não é preciso esperar pela validação.
+2. Carregue os clientes de ACIONAMENTOS e selecione explicitamente o cliente e o grupo, quando solicitado. Valide os arquivos e use **Simular processamento** para revisar os totais mensais e Pet.
+3. Informe **Salvar resultado como** ou escolha o destino no diálogo de gravação. Use **Gravar nova cópia XLSX** para processar as abas mensais RMS e acrescentar os registros na aba **Reembolsos Pet** da mesma cópia. Se já houver registros na competência Pet escolhida, a gravação é bloqueada para evitar duplicidade.
+
+O programa provisório é gravado como **PET LEBES** e um aviso de revisão é inserido em B3. O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar. Os erros de validação, simulação e gravação ficam detalhados no painel de resultado da própria tela Pet. Os originais ficam intactos e falhas não publicam uma cópia parcial. **NPS/CSAT geral permanece manual**; esta tela não importa a base de **Tele Consulta Pet**. O ícone da janela e o executável usam a marca RMS; a navegação usa um glifo genérico de cachorro para identificar a área Pet.
+
+Na gravação mensal, cabeçalhos de destino **Sub Motivo da Solicitação** recebem o conteúdo de **Submotivo Solicitação** da origem, nos destinos aplicáveis.
+
 ## Linha de comando
 
 O cliente é obrigatório em `--simular` e `--gravar`:
@@ -67,7 +77,7 @@ python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx --cliente "C
 python -m unittest discover -s tests -v
 ```
 
-A suíte contém **47 testes**. Inclui regressões sintéticas para os quatro modelos, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, conversão temporária XLSB, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
+O comando acima executa os testes unittest. A suíte inclui regressões sintéticas para os fluxos mensal, resumido e Lebes Pet, carregamento de competência antes da validação geral, aliases de submotivo, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, gravação de linhas OOXML esparsas, composição mensal+Pet em uma única cópia, conversão temporária XLSB, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
 
 Além da suíte, cópias temporárias dos quatro modelos reais foram exercitadas com dados sintéticos e reabertas com LibreOffice/openpyxl. As duas planilhas de origem `.xlsb` foram convertidas para esse teste somente em uma pasta temporária; isso não altera os arquivos do projeto e não substitui a conversão de produção no Microsoft Excel nem a conferência visual final.
 
@@ -88,6 +98,7 @@ A interface mantém o resultado da validação para a simulação seguinte. A va
 | `filtro.py`, `regras.py` | Seleção segura de clientes e regras de classificação |
 | `processamento.py` | Simulação, conversões, resumo, pendências e avisos |
 | `gravacao.py` | Gravação XML preservadora de cópia `.xlsx` |
+| `relatorio_lebes_pet.py` | Validação e simulação Pet; gravação integrada ao relatório mensal RMS |
 
 ## Compilação no GitHub Actions
 

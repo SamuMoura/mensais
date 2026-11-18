@@ -249,6 +249,8 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Protocolo": "protocolo", "Protocolos": "protocolo",
         "Cidade": "cidade", "UF": "uf", "Motivo do contato": "motivo",
         "Tipo Solicitação": "motivo", "Comentários": "comentario_calculado",
+        "Sub Motivo da Solicitação": "submotivo",
+        "Sub-Motivo da Solicitação": "submotivo",
         "Comentários/Especialidade": "comentario_calculado",
         "Data de Adesão": "data_adesao", "Cód Externo": "cod_externo",
         "Observações": "observacoes_medicfacil", "Especialidade": "especialidade",
@@ -272,6 +274,8 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Cliente": "cliente", "Cliente Contrato": "contrato",
         "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
         "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
+        "Sub Motivo da Solicitação": "submotivo",
+        "Sub-Motivo da Solicitação": "submotivo",
         "Comentário": "comentarios", "Comentários": "comentarios",
         "Especialidades": "especialidade", "Especialidade": "especialidade",
         "Data de Resposta": "data_resposta", "Data envio ao cliente": "data_resposta",
@@ -301,6 +305,8 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Cliente": "cliente", "Cliente Contrato": "contrato",
         "Nome": "nome", "CPF": "cpf", "Cidade": "cidade", "UF": "uf",
         "Motivo do contato": "motivo", "Tipo Solicitação": "motivo",
+        "Sub Motivo da Solicitação": "submotivo",
+        "Sub-Motivo da Solicitação": "submotivo",
         "Comentários": "comentarios", "Comentário": "comentarios", "Observações": "comentarios",
     },
     "RECLAMACOES_BASE": {
@@ -346,6 +352,13 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Solicitação": "solicitacao", "Número de pesquisas tentadas": "tentativas",
         "Procedência": "procedencia", "Avaliação e Tratativas": "avaliacao_tratativas",
         "Origem": "origem",
+    },
+    "REEMBOLSOS_PET": {
+        "Data": "data", "Programa": "programa", "Nome": "nome", "CPF": "cpf",
+        "Consulta": "consulta", "Consulta Especialista": "consulta especialista",
+        "Procedimentos Ambulatoriais": "procedimentos ambulatoriais",
+        "Exame": "exame", "Cirurgia": "cirurgia", "Internação": "internacao",
+        "Internacao": "internacao",
     },
 }
 
