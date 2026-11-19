@@ -18,8 +18,8 @@ from filtro import criar_selecao
 from validacao import ErroValidacao
 
 
-class TestSatisfacaoTelemedicina(unittest.TestCase):
-    def test_grava_media_das_duas_notas_na_linha_existente(self):
+class TestCSATManual(unittest.TestCase):
+    def test_nao_atualiza_resumo_csat_automaticamente(self):
         with TemporaryDirectory() as temp:
             caminho = Path(temp) / "modelo.xlsx"
             wb = Workbook()
@@ -57,16 +57,10 @@ class TestSatisfacaoTelemedicina(unittest.TestCase):
                 caminho, selecao, (2026, 9), metricas, None, 12, bloco
             )
 
-            update = next(
-                valor for aba, celula, valor in updates
-                if aba == "NPS e CSAT" and celula == "J11"
-            )
-            self.assertIsInstance(update, FormulaPlanejada)
-            self.assertEqual(
-                update.formula,
-                'IF(COUNT(J9,J10)=2,AVERAGE(J9,J10),"")',
-            )
-            self.assertFalse(avisos)
+            celulas = {celula for aba, celula, _ in updates if aba == "NPS e CSAT"}
+            self.assertIn("J8", celulas)  # NPS específico segue automático.
+            self.assertTrue(celulas.isdisjoint({"J9", "J10", "J11", "J12"}))
+            self.assertTrue(any("CSAT" in aviso and "manual" in aviso for aviso in avisos))
             wb.close()
 
 

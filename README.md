@@ -15,6 +15,7 @@ A aplicação não grava diretamente em `.xlsb` e não depende de Excel COM/`pyw
 - Cabeçalhos opcionais são localizados por nome; a ordem das colunas pode variar. Campos que não existem no layout não são gravados.
 
 - **Todos:** registros de cancelamento permanecem como pendências e não são gravados automaticamente. A origem `CONTATO ATIVO E COBRANÇA` só alimenta Contatos Ativos quando `Tipo Solicitação` normalizada é exatamente `CONTATO ATIVO`.
+- **TopMed:** os planos `COMBO CHECK-UP MULHER FAMILIAR` e `COMBO CHECK-UP MULHER INDIVIDUAL` entram no recorte específico com ou sem o sufixo final `- CHECK-UP`, conforme a grafia encontrada na base de origem.
 
 ## Requisitos e instalação
 
@@ -47,7 +48,7 @@ A gravação exige confirmação explícita; se o destino já existir, há uma s
 2. Carregue os clientes de ACIONAMENTOS e selecione explicitamente o cliente e o grupo, quando solicitado. Valide os arquivos e use **Simular processamento** para revisar os totais mensais e Pet.
 3. Informe **Salvar resultado como** ou escolha o destino no diálogo de gravação. Use **Gravar nova cópia XLSX** para processar as abas mensais RMS e acrescentar os registros na aba **Reembolsos Pet** da mesma cópia. Se já houver registros na competência Pet escolhida, a gravação é bloqueada para evitar duplicidade.
 
-O programa provisório é gravado como **PET LEBES** e um aviso de revisão é inserido em B3. O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar. Os erros de validação, simulação e gravação ficam detalhados no painel de resultado da própria tela Pet. Os originais ficam intactos e falhas não publicam uma cópia parcial. **NPS/CSAT geral permanece manual**; esta tela não importa a base de **Tele Consulta Pet**. O ícone da janela e o executável usam a marca RMS; a navegação usa um glifo genérico de cachorro para identificar a área Pet.
+O programa provisório é gravado como **PET LEBES** e um aviso de revisão é inserido em B3. O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar. Os valores das categorias preservam o formato monetário do modelo ao inserir linhas, mesmo quando a última linha existente está vazia naquela categoria; formatações inconsistentes de linhas vazias posteriores não são herdadas. Os erros de validação, simulação e gravação ficam detalhados no painel de resultado da própria tela Pet. Os originais ficam intactos e falhas não publicam uma cópia parcial. **NPS/CSAT geral permanece manual**; esta tela não importa a base de **Tele Consulta Pet**. O ícone da janela e o executável usam a marca RMS; a navegação usa um glifo genérico de cachorro para identificar a área Pet.
 
 Na gravação mensal, cabeçalhos de destino **Sub Motivo da Solicitação** recebem o conteúdo de **Submotivo Solicitação** da origem, nos destinos aplicáveis.
 
@@ -77,7 +78,7 @@ python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx --cliente "C
 python -m unittest discover -s tests -v
 ```
 
-O comando acima executa os testes unittest. A suíte inclui regressões sintéticas para os fluxos mensal, resumido e Lebes Pet, carregamento de competência antes da validação geral, aliases de submotivo, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, gravação de linhas OOXML esparsas, composição mensal+Pet em uma única cópia, conversão temporária XLSB, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
+O comando acima executa os testes unittest. A suíte inclui regressões sintéticas para os fluxos mensal, resumido e Lebes Pet, carregamento de competência antes da validação geral, aliases de submotivo, o recorte TopMed Check-Up Mulher com título na coluna C e linhas 35–37, incluindo a variante de Plano sem o sufixo final observada na base real, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, herança de estilo monetário em categorias vazias, gravação de linhas OOXML esparsas, composição mensal+Pet em uma única cópia, conversão temporária XLSB, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
 
 Além da suíte, cópias temporárias dos quatro modelos reais foram exercitadas com dados sintéticos e reabertas com LibreOffice/openpyxl. As duas planilhas de origem `.xlsb` foram convertidas para esse teste somente em uma pasta temporária; isso não altera os arquivos do projeto e não substitui a conversão de produção no Microsoft Excel nem a conferência visual final.
 

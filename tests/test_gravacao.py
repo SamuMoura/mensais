@@ -9,10 +9,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from openpyxl import load_workbook
 
+from filtro import criar_selecao
 from gravacao import gravar
 from processamento import ErroValidacao
 from tests.test_processamento import criar_origem, criar_relatorio
 from validacao import validar
+
+SELECAO_TESTE = criar_selecao("CLIENTE A")
 
 
 class TestGravacao(unittest.TestCase):
@@ -33,7 +36,7 @@ class TestGravacao(unittest.TestCase):
                 return arquivo.read()
 
         before = {p: (os.path.getsize(p), bytes_do_arquivo(p)) for p in (self.rel, self.ori)}
-        resultado = gravar(self.rel, self.ori, self.out)
+        resultado = gravar(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
         self.assertEqual(len(resultado.atendimentos), 3)
         self.assertEqual(len(resultado.online), 1)
         self.assertEqual({p: (os.path.getsize(p), bytes_do_arquivo(p)) for p in (self.rel, self.ori)}, before)
@@ -54,7 +57,7 @@ class TestGravacao(unittest.TestCase):
         wb.close()
 
     def test_preserva_conteudo_de_componentes_nao_editados_do_pacote(self):
-        gravar(self.rel, self.ori, self.out)
+        gravar(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
         with ZipFile(self.rel) as antes, ZipFile(self.out) as depois:
             self.assertEqual(set(antes.namelist()), set(depois.namelist()))
             alterados = {
@@ -64,7 +67,7 @@ class TestGravacao(unittest.TestCase):
             self.assertTrue(alterados)
             self.assertTrue(all(
                 nome.startswith("xl/worksheets/") or nome.startswith("xl/tables/")
-                or nome == "xl/styles.xml"
+                or nome in {"xl/styles.xml", "xl/workbook.xml"}
                 for nome in alterados
             ), alterados)
 
@@ -75,7 +78,7 @@ class TestGravacao(unittest.TestCase):
         wb.save(self.rel)
         wb.close()
         self.assertTrue(validar(self.rel, self.ori).ok, validar(self.rel, self.ori).erros)
-        gravar(self.rel, self.ori, self.out)
+        gravar(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
         wb = load_workbook(self.out, data_only=True)
         self.assertEqual(wb["Detalhes Consultas Online"]["F5"].value, "Dependente")
         wb.close()

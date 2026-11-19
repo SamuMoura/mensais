@@ -29,7 +29,7 @@ class TestElogioNaFrequencia(unittest.TestCase):
             },
         )
         resultado = SimpleNamespace(atendimentos=[linha], online=[])
-        contagens, _combos, ano, meses, _meses_combo = _contagens(resultado)
+        contagens, _combos, ano, meses, _meses_combo, _checkup_mulher = _contagens(resultado)
 
         self.assertEqual(ano, 2026)
         self.assertEqual(meses, {10})

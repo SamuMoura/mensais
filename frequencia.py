@@ -28,9 +28,10 @@ _FREQUENCIA_ALIASES = (
 _FREQUENCIA_COMBO_OURO_PARVI = "% Frequencia - COMBO OURO PARVI"
 _PROGRAMAS_COMBO_OURO = ("combo infinitto ouro", "combo ouro parvi")
 _PLANOS_CHECKUP_MULHER_TOPMED = frozenset({
-    normalizar("COMBO CHECK-UP MULHER FAMILIAR - CHECK-UP"),
-    normalizar("COMBO CHECK-UP MULHER INDIVIDUAL - CHECK-UP"),
+    normalizar("COMBO CHECK-UP MULHER FAMILIAR"),
+    normalizar("COMBO CHECK-UP MULHER INDIVIDUAL"),
 })
+_SUFIXO_CHECKUP_PLANO = re.compile(r"\s*-\s*check-up\s*$")
 _ESPECIALIDADES_FREQUENCIA = frozenset({
     "cardiologia", "clinico geral", "dermatologia",
     "ginecologia e obstetricia", "odontologia", "oftalmologia",
@@ -229,8 +230,13 @@ def _eh_programa_combo_ouro(valor):
 
 def _eh_plano_checkup_mulher_topmed(linha):
     campos = linha.campos or {}
-    return (linha.cliente_chave == normalizar("Topmed")
-            and normalizar(campos.get("programa")) in _PLANOS_CHECKUP_MULHER_TOPMED)
+    if linha.cliente_chave != normalizar("Topmed"):
+        return False
+    programa = normalizar(campos.get("programa"))
+    # A base de produção usa os nomes sem sufixo; outros modelos/versões usam
+    # a mesma família com " - CHECK-UP" ao final.
+    programa = _SUFIXO_CHECKUP_PLANO.sub("", programa).strip()
+    return programa in _PLANOS_CHECKUP_MULHER_TOPMED
 
 
 def _categoria_linha(rotulo):
@@ -354,8 +360,13 @@ def _localizar_estrutura(raiz, compartilhadas, secao=None):
     if secao:
         alvo = normalizar(secao)
         for numero, valores, _ in linhas:
-            if (any(normalizar(texto) == alvo for texto in valores.values())
-                    and any(_MONTHS.get(normalizar(texto)) for texto in valores.values())):
+            # O título do bloco pode ocupar sozinho a célula C da linha; no
+            # modelo TopMed os meses/cabeçalhos podem começar na linha seguinte.
+            rotulo_secao = valores.get(3, "")
+            corresponde = normalizar(rotulo_secao) == alvo
+            if not corresponde:
+                corresponde = any(normalizar(texto) == alvo for texto in valores.values())
+            if corresponde:
                 linha_secao = numero
                 break
         if linha_secao is None:
@@ -375,7 +386,7 @@ def _localizar_estrutura(raiz, compartilhadas, secao=None):
     for numero, valores, _ in linhas:
         if linha_secao is not None and numero < linha_secao:
             continue
-        if numero >= cabecalho:
+        if numero > cabecalho:
             break
         for col, texto in valores.items():
             mes = _MONTHS.get(normalizar(texto))
@@ -567,12 +578,10 @@ def _atualizar_aba(zipfile, caminho, contagens, meses, *, secao=None,
         return None, "", {}, {}, set()
     linhas, quantidade_mes, por_categoria = estrutura
     sem_linha = _categorias_sem_linha(contagens, por_categoria)
-    linhas_por_numero = {numero: linha for numero, _valores, linha in linhas}
     totais_por_mes = {}
     for coluna, mes in quantidade_mes.items():
         if mes not in meses:
             continue
-        linha_mes = linhas_por_numero
         for categoria, (numero, linha) in por_categoria.items():
             celula = _achar_celula(linha, coluna)
             valor = _quantidade_categoria(

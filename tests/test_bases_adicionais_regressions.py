@@ -72,7 +72,7 @@ class TestFormulasSlaMok(unittest.TestCase):
             self.assertEqual(str(por_celula["K12"]), "=SUM(K10:K11)")
             self.assertEqual(str(por_celula["K13"]), "=K9/K5")
             self.assertEqual(str(por_celula["K14"]), "='NPS e CSAT '!K20")
-            self.assertEqual(str(por_celula["K15"]), "='NPS e CSAT '!K30")
+            self.assertNotIn("K15", por_celula)
             self.assertEqual(str(por_celula["K16"]), "=Reclamações!K9")
             self.assertFalse(avisos)
 

@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from openpyxl import Workbook  # noqa: E402
 from openpyxl.worksheet.table import Table  # noqa: E402
 
+from filtro import criar_selecao  # noqa: E402
 from processamento import ErroValidacao, converter_cpf, converter_data, simular  # noqa: E402
 from validacao import validar  # noqa: E402
 
@@ -16,10 +17,15 @@ COLS_ATEND = ["Data", "Canal de Contato", "Programa", "Nome", "CPF",
               "Tipo Usuário", "Cidade", "UF", "Motivo do contato", "Comentários"]
 COLS_ONLINE = ["Data da consulta", "Especialidade", "Nome", "CPF",
                "Benemed", "Programa", "Observação"]
+COLS_AGENDAMENTO = ["Data", "Canal de Contato", "Programa", "Nome", "CPF", "Cidade", "UF",
+                    "Motivo do contato", "Especialidades", "Data de Resposta",
+                    "Tempo de Resposta (Dias Úteis)", "Valor Particular", "Valor E+", "(%) Redução"]
 CAB_ORIGEM = ["Data Criação", "Canal Contato", "Plano", "Nome", "CPF", "Tipo Usuário",
-              "Cidade", "Uf", "Tipo Solicitação", "Submotivo Solicitação ", "Especialidade"]
+              "Cidade", "Uf", "Tipo Solicitação", "Submotivo Solicitação ", "Especialidade",
+              "Sla Retorno", "Valor Particular", "Valor Rede Mais", "Cliente", "Cliente Contrato"]
 CAB_TELE = ["Data", "CANAL CONTATO", "PLANO", "NOME", "CPF", "TIPO USUÁRIO", "CIDADE", "UF",
-            "TIPO SOLICITAÇÃO", "ESPECIALIDADE", "STATUS"]
+            "TIPO SOLICITAÇÃO", "ESPECIALIDADE", "STATUS", "CLIENTE", "CONTRATO"]
+SELECAO_TESTE = criar_selecao("CLIENTE A")
 
 
 def _tabela(ws, nome, colunas, linhas_dados=0):
@@ -41,6 +47,8 @@ def criar_relatorio(caminho, linhas_existentes=2, sem_aba_online=False):
     if not sem_aba_online:
         wo = wb.create_sheet("Detalhes Consultas Online")
         _tabela(wo, "Tabela46", COLS_ONLINE)
+    wg = wb.create_sheet("Detalhes Agendamento")
+    _tabela(wg, "TabelaAg", COLS_AGENDAMENTO)
     wb.save(caminho)
 
 
@@ -50,19 +58,21 @@ def criar_origem(caminho, tele_cab=CAB_TELE):
     ws.title = "ACIONAMENTOS"
     ws.append(CAB_ORIGEM)
     ws.append([datetime(2026, 9, 30), "TELEFONE", "PLANO A", "ANA", "123.456.789-01", "Titular",
-               "CASCAVEL", "PR", "DÚVIDAS E INFORMAÇÕES", "Informações sobre App", "ignorar"])
+               "CASCAVEL", "PR", "DÚVIDAS E INFORMAÇÕES", "Informações sobre App", "ignorar",
+               None, None, None, "CLIENTE A", "PLANO A"])
     wa = wb.create_sheet("AGENDAMENTOS")
     wa.append(["Data Criação", "Data Envio Ao Cliente"] + CAB_ORIGEM[1:])
     wa.append([datetime(2026, 9, 30), None, "APP / PORTAL", "PLANO A", "BIA", 12345678901, "Titular",
-               "CASCAVEL", "PR", "ORÇAMENTO DE CONSULTA", None, "ORTOPEDIA"])
+               "CASCAVEL", "PR", "ORÇAMENTO DE CONSULTA", None, "ORTOPEDIA", None, None, None,
+               "CLIENTE A", "PLANO A"])
     wt = wb.create_sheet("TELESSAÚDE")
     wt.append(tele_cab)
     base = [datetime(2026, 9, 30, 10, 44, 6), "APP / PORTAL", "PLANO A", "CAIO", "98765432100",
             "Dependente", "SANTA CECILIA", "SC", "CONSULTA TELESAÚDE"]
-    wt.append(base + ["TRIAGEM", "Concluído"])
-    wt.append(base + ["Psicologia", "Não compareceu"])
-    wt.append(base + [None, "Concluído"])        # pendência: sem especialidade
-    wt.append(base + ["Triagm", "Concluído"])    # pendência: grafia suspeita
+    wt.append(base + ["TRIAGEM", "Concluído", "CLIENTE A", "PLANO A"])
+    wt.append(base + ["Psicologia", "Não compareceu", "CLIENTE A", "PLANO A"])
+    wt.append(base + [None, "Concluído", "CLIENTE A", "PLANO A"])        # pendência: sem especialidade
+    wt.append(base + ["Triagm", "Concluído", "CLIENTE A", "PLANO A"])    # pendência: grafia suspeita
     wt.append([None] * len(tele_cab))             # linha vazia: ignorada
     wb.save(caminho)
 
@@ -146,13 +156,14 @@ class TestSimulacao(Base):
     def test_fluxo_completo(self):
         criar_relatorio(self.rel, linhas_existentes=2)
         criar_origem(self.ori)
-        r = simular(self.rel, self.ori)
+        r = simular(self.rel, self.ori, selecao=SELECAO_TESTE)
 
         self.assertEqual(r.lidos_por_aba, {"ACIONAMENTOS": 1, "AGENDAMENTOS": 1, "TELESSAÚDE": 4})
         self.assertEqual(len(r.atendimentos), 3)   # acionamento + agendamento + triagem
         self.assertEqual(len(r.online), 1)         # psicologia
         self.assertEqual(len(r.pendencias), 2)     # vazia + grafia suspeita
-        self.assertEqual(r.linha_livre, {"ATENDIMENTOS": 7, "ONLINE": 5})
+        self.assertEqual(r.linha_livre,
+                         {"ATENDIMENTOS": 7, "ONLINE": 5, "AGENDAMENTO": 5})
 
         a1, a2, a3 = r.atendimentos
         self.assertEqual(a1.valores[8:], ["DÚVIDAS E INFORMAÇÕES", "Informações sobre App"])
@@ -167,7 +178,7 @@ class TestSimulacao(Base):
     def test_nenhum_registro_em_duas_abas(self):
         criar_relatorio(self.rel)
         criar_origem(self.ori)
-        r = simular(self.rel, self.ori)
+        r = simular(self.rel, self.ori, selecao=SELECAO_TESTE)
         total = len(r.atendimentos) + len(r.online) + len(r.pendencias)
         self.assertEqual(total, r.total_lidos)
 
@@ -175,7 +186,7 @@ class TestSimulacao(Base):
         criar_relatorio(self.rel)
         criar_origem(self.ori)
         antes = [(p, os.path.getmtime(p), os.path.getsize(p)) for p in (self.rel, self.ori)]
-        simular(self.rel, self.ori)
+        simular(self.rel, self.ori, selecao=SELECAO_TESTE)
         depois = [(p, os.path.getmtime(p), os.path.getsize(p)) for p in (self.rel, self.ori)]
         self.assertEqual(antes, depois)
 

@@ -523,7 +523,6 @@ def _aplicar_updates_xml(zipfile, substituicoes, abas, updates, epoch,
         celula = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
         if celula is None:
             letra, numero = coordinate_from_string(coord)
-            coluna = column_index_from_string(letra)
             sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
             linha = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
                           if r.get("r") == str(numero)), None)
@@ -631,14 +630,14 @@ def _atualizar_planilha(zipfile, caminho, info, registros, destino, epoch,
 
     nomes_colunas = list(info.colunas)
     celulas_modelo = {}
-    # Encontra, por coluna, o estilo da última célula que tinha valor real.
-    # A planilha contém linhas vazias pré-formatadas com formatos inconsistentes
-    # (ex.: células de texto formatadas como horas); elas não devem ser o molde.
+    # Encontra, por coluna, o estilo da última linha de dados. Uma célula de
+    # categoria pode estar vazia nessa linha, mas seu estilo monetário ainda é
+    # o molde correto; linhas pré-formatadas depois da área de dados não são usadas.
     for numero in sorted(n for n in por_numero if info.linha_cabecalho < n < primeira):
         row = por_numero[numero]
         for cell in row.findall(_q(_NS_MAIN, "c")):
             letras = "".join(ch for ch in cell.get("r", "") if ch.isalpha())
-            if letras and _celula_tem_conteudo(cell):
+            if letras and (cell.get("s") is not None or _celula_tem_conteudo(cell)):
                 celulas_modelo[column_index_from_string(letras)] = cell
     for indice, registro in enumerate(registros):
         linha_destino = primeira + indice
@@ -781,7 +780,7 @@ def _atualizar_planilha_em_fluxo(zipfile, caminho, info, registros, destino, epo
     if molde_estilo is not None:
         for cell in molde_estilo.findall(_q(_NS_MAIN, "c")):
             letras = "".join(ch for ch in cell.get("r", "") if ch.isalpha())
-            if letras and _celula_tem_conteudo(cell):
+            if letras and (cell.get("s") is not None or _celula_tem_conteudo(cell)):
                 celulas_modelo[column_index_from_string(letras)] = cell
 
     linhas_novas = {}

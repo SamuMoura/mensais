@@ -31,6 +31,9 @@ jobs:
           python -m compileall -q .
           python -c "import main; import interface; print('smoke-import=OK')"
 
+      - name: Executar testes
+        run: python -m unittest discover -s tests -v
+
       - name: Compilar executável
         run: python -m PyInstaller --noconfirm --clean AutomacaoRelatorios.spec
 
