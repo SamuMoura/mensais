@@ -25,7 +25,7 @@ class TestConversao(unittest.TestCase):
                  patch("conversao.subprocess.run", side_effect=executar):
                 resultado = conversao.converter_xlsb_para_xlsx(origem, destino_dir)
 
-            self.assertEqual(resultado, esperado)
+            self.assertTrue(resultado.samefile(esperado))
             self.assertEqual(origem.read_bytes(), b"xlsb-ficticio")
             self.assertEqual(esperado.read_bytes(), b"xlsx-temporario")
 

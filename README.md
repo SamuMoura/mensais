@@ -1,5 +1,7 @@
 # Automação do Relatório de Qualidade
 
+**Versão do aplicativo: v1.0.5.**
+
 Aplicação local para catalogar clientes de `ACIONAMENTOS`, validar relatórios, simular a classificação e acrescentar os registros em uma **nova cópia XLSX**. A seleção de cliente e grupo continua obrigatória para impedir mistura de dados.
 
 ## Formatos e modelos suportados
@@ -78,7 +80,7 @@ python main.py --gravar RELATORIO.xlsx ACIONAMENTOS.xlsx SAIDA.xlsx --cliente "C
 python -m unittest discover -s tests -v
 ```
 
-O comando acima executa os testes unittest. A suíte inclui regressões sintéticas para os fluxos mensal, resumido e Lebes Pet, carregamento de competência antes da validação geral, aliases de submotivo, o recorte TopMed Check-Up Mulher com título na coluna C e linhas 35–37, incluindo a variante de Plano sem o sufixo final observada na base real, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, herança de estilo monetário em categorias vazias, gravação de linhas OOXML esparsas, composição mensal+Pet em uma única cópia, conversão temporária XLSB, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
+O comando acima executa os testes unittest. A suíte inclui regressões sintéticas para os fluxos mensal, resumido e Lebes Pet, carregamento de competência antes da validação geral, aliases de submotivo, o recorte TopMed Check-Up Mulher com título na coluna C e linhas 35–37, incluindo a variante de Plano sem o sufixo final observada na base real, campos opcionais, mapeamentos condicionais, fórmulas, expansão de tabelas, herança de estilo monetário em categorias vazias, gravação de linhas OOXML esparsas, composição mensal+Pet em uma única cópia, conversão temporária XLSB com comparação de identidade de arquivo compatível com caminhos Windows 8.3/longos, formato de saída e proteção dos arquivos de entrada. Os testes sintéticos não substituem uma homologação final no Excel com cópias `.xlsx` convertidas pelo usuário, especialmente para revisar a aparência e os objetos específicos de cada arquivo real.
 
 Além da suíte, cópias temporárias dos quatro modelos reais foram exercitadas com dados sintéticos e reabertas com LibreOffice/openpyxl. As duas planilhas de origem `.xlsb` foram convertidas para esse teste somente em uma pasta temporária; isso não altera os arquivos do projeto e não substitui a conversão de produção no Microsoft Excel nem a conferência visual final.
 

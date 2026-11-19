@@ -32,7 +32,7 @@ def excel_com_disponivel() -> bool:
         import win32com.client  # noqa: F401
     except (ImportError, ModuleNotFoundError):
         return False
-    return True
+    return callable(getattr(win32com.client, "DispatchEx", None))
 
 
 def _converter_com_excel(origem: Path, esperado: Path) -> bool:

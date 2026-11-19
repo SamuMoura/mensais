@@ -2,7 +2,7 @@
 
 **Data de referência:** 19/11/2026  
 **Idioma:** Português (Brasil)  
-**Versão do projeto:** v1.0.4
+**Versão do projeto:** v1.0.5
 
 ## Objetivo
 
@@ -44,7 +44,8 @@ Também foi corrigida a herança de estilos em novas linhas. Antes, o gravador c
 
 - `python -m compileall -q .`: aprovado.
 - `python -m pytest -q`: **62 passed, 17 subtests passed**.
-- `python -m unittest discover -s tests -v`: **56 testes**, OK (17 subtestes contabilizados à parte).
+- `python -m unittest discover -s tests -v`: **59 testes**, OK (17 subtestes contabilizados à parte pelo pytest).
+- Corrigido o teste `tests/test_conversao.py`: compara a identidade do arquivo com `Path.samefile`, em vez de comparar a grafia do caminho, que pode variar no Windows entre alias 8.3 (`RUNNER~1`) e nome longo (`runneradmin`). O teste está em `tests/` para ser incluído por `unittest discover -s tests`, como no workflow.
 - Homologação de gravação com o modelo XLSB e a base reais da Lebes em pasta temporária: 56 registros de 10/2026 foram gravados e reabertos; Programa e aviso de B3 conferidos; hashes dos arquivos de entrada permaneceram iguais.
 - As planilhas reais não foram incluídas no pacote-fonte.
 - Reprodução TopMed com os arquivos enviados: o app v1.0.3 exigia literalmente `- CHECK-UP`, mas a coluna Plano da base ACIONAMENTO contém `COMBO CHECK-UP MULHER INDIVIDUAL` sem o sufixo (3 registros CHECK-UP e 1 Dúvidas e Informações). A regra foi corrigida; a simulação agora forma o recorte `check-up mulher=3`, `dúvidas e informações=1`. Gravação em cópia temporária confirmou as células AE35=3 e AE36=1; os arquivos de entrada ficaram intactos.
@@ -55,7 +56,7 @@ Também foi corrigida a herança de estilos em novas linhas. Antes, o gravador c
 - A interface compila, mas não foi possível instanciá-la visualmente neste sandbox porque o módulo Tkinter não está instalado. A compilação Windows do GitHub Actions deve ser executada no ambiente Windows do repositório; depois, revisar a tela e o ícone no Windows.
 - A cópia real Pet de homologação foi temporária e não foi mantida no projeto. A conferência visual final do XLSX deve ser feita no Excel/LibreOffice pelo usuário ou operador.
 - Não foi gerado relatório de cliente Mensal/Resumido arbitrariamente. A seleção de clientes permanece decisão do usuário.
-- Próxima entrega: pacote-fonte ZIP atualizado, sem bases/planilhas reais, caches ou `.git`.
+- Próxima etapa de release: enviar as alterações ao repositório e criar a tag `v1.0.5` para acionar o workflow de build/release; nenhuma publicação ou tag foi criada nesta sessão.
 
 ## Controle
 
