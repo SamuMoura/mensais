@@ -687,7 +687,7 @@ class App(ttk.Frame):
         self.lbl_pet_status.pack(fill="x", pady=(10, 0))
         tk.Label(
             corpo,
-            text=("REVISÃO OBRIGATÓRIA: os registros de Reembolsos Pet recebem Programa = PET LEBES. "
+            text=("REVISÃO OBRIGATÓRIA: os registros de Reembolsos Pet recebem Programa = PET + nome do cliente selecionado. "
                   "O agente deve conferir e corrigir o plano no sistema antes de finalizar."),
             bg=AMARELO_CLARO, fg=VINHO_ESCURO, font=(FONTE, 10, "bold"),
             wraplength=980, justify="left", padx=12, pady=10,
@@ -1112,7 +1112,9 @@ class App(ttk.Frame):
                 mensal = self._simular_com_cache(
                     modelo, acionamentos, None, selecao, validacao_mensal,
                     (reclamacoes, telefonia, None))
-                pet = simular_lebes_pet(modelo, base, competencia, info_prevalidada=info)
+                pet = simular_lebes_pet(
+                    modelo, base, competencia, info_prevalidada=info,
+                    cliente_nome=selecao.rotulo_cliente)
                 if _snapshot_arquivos(caminhos) != snapshot:
                     raise ValueError("Uma ou mais entradas foram modificadas durante a simulação.")
                 return True, (caminhos, selecao, competencia, snapshot, mensal, pet)
@@ -1255,10 +1257,12 @@ class App(ttk.Frame):
                     selecao=selecao, resultado_previo=resultado_mensal,
                     sobrescrever=substituir,
                     assinatura_base_pet_esperada=assinatura_base_pet,
+                    cliente_nome=selecao.rotulo_cliente,
                 )
                 if pet_gravado.total != plano_simulado.total:
                     raise ValueError("A quantidade Pet gravada divergiu da simulação; confira a saída antes de usar.")
-                return True, (caminho, mensal_gravado, pet_gravado)
+                return True, (caminho, mensal_gravado, pet_gravado,
+                              selecao.rotulo_cliente)
             except Exception as exc:
                 return False, str(exc)
 
@@ -1275,8 +1279,8 @@ class App(ttk.Frame):
             self._atualizar_botoes_pet()
             messagebox.showerror(TITULO, f"Assistência Pet — não foi possível gravar o relatório:\n{valor}")
             return
-        caminho, mensal, plano = valor
-        aviso = ("Programa foi gravado como PET LEBES. Revise e corrija o plano de cada registro "
+        caminho, mensal, plano, cliente_nome = valor
+        aviso = (f"Programa foi gravado como PET {cliente_nome.upper()}. Revise e corrija o plano de cada registro "
                  "no sistema antes de finalizar.")
         if not any("B3" in item for item in plano.avisos):
             aviso += " O mesmo lembrete foi inserido em B3 da aba Reembolsos Pet."

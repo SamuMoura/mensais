@@ -14,6 +14,8 @@ from relatorio_lebes_pet import (
     gravar_relatorio_lebes_pet,
     gravar_relatorio_mensal_com_pet,
     validar_arquivos_lebes_pet,
+    _aviso_programa,
+    _programa_pet,
 )
 
 
@@ -135,3 +137,10 @@ def test_fluxo_mensal_e_pet_publica_uma_unica_copia(tmp_path, monkeypatch):
     assert ws["C48"].value == PROGRAMA_PADRAO
     assert ws["B3"].value == AVISO_PROGRAMA
     wb.close()
+
+
+def test_programa_provisorio_usa_cliente_selecionado():
+    programa = _programa_pet("  Cliente Exemplo  ")
+    assert programa == "PET CLIENTE EXEMPLO"
+    assert _aviso_programa(programa).startswith(
+        "ATENÇÃO — Programa preenchido como PET CLIENTE EXEMPLO ")

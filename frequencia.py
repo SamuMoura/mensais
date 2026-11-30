@@ -465,6 +465,43 @@ def _ajustar_referencias_formula(formula, linha_inserida):
     return padrao.sub(substituir, formula)
 
 
+def _expandir_formulas_compartilhadas(raiz):
+    """Converte fórmulas OOXML compartilhadas em fórmulas A1 explícitas.
+
+    Após inserir uma linha, grupos ``t=shared`` exigem atualização coordenada de
+    ``si``/``ref`` e das células seguidoras. Expandir os grupos antes da inserção
+    evita deixar seguidores fora do intervalo declarado, o que faz o Excel
+    reparar a planilha removendo fórmulas.
+    """
+    masters = {}
+    for celula in raiz.findall(f".//{_q('c')}"):
+        formula = celula.find(_q("f"))
+        if formula is not None and formula.get("t") == "shared" and formula.text:
+            masters[formula.get("si")] = (celula.get("r"), formula.text)
+
+    for celula in raiz.findall(f".//{_q('c')}"):
+        formula = celula.find(_q("f"))
+        if formula is None or formula.get("t") != "shared":
+            continue
+        master = masters.get(formula.get("si"))
+        if master is None:
+            raise ValueError(
+                f"Fórmula compartilhada sem célula-mestre em {celula.get('r', '?')}."
+            )
+        origem, expressao = master
+        try:
+            formula.text = Translator("=" + expressao, origin=origem).translate_formula(
+                celula.get("r", origem)
+            ).lstrip("=")
+        except Exception as exc:
+            raise ValueError(
+                f"Não foi possível expandir a fórmula compartilhada em "
+                f"{celula.get('r', '?')}."
+            ) from exc
+        for atributo in ("t", "si", "ref"):
+            formula.attrib.pop(atributo, None)
+
+
 def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
     """Insere uma linha Orçamentos abaixo de Demais, copiando formato e fórmulas."""
     estrutura = _localizar_estrutura(raiz, compartilhadas)
@@ -482,25 +519,26 @@ def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
     linha_fonte = demais[1]
     indice_insercao = int(linha_fonte.get("r")) + 1
     dados = raiz.find(_q("sheetData"))
+    _expandir_formulas_compartilhadas(raiz)
+    linha_modelo_insercao = deepcopy(linha_fonte)
     linhas_existentes = list(dados.findall(_q("row")))
 
     # Desloca primeiro as linhas originais abaixo do ponto de inserção.
     for linha in linhas_existentes:
         numero = int(linha.get("r", "0"))
-        if numero < indice_insercao:
-            continue
-        novo_numero = numero + 1
-        linha.set("r", str(novo_numero))
         for celula in linha.findall(_q("c")):
             ref = celula.get("r", "")
-            match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
-            if match:
-                celula.set("r", match.group(1) + str(int(match.group(2)) + 1))
             formula = celula.find(_q("f"))
             if formula is not None and formula.text:
                 formula.text = _ajustar_referencias_formula(formula.text, indice_insercao)
+            if numero >= indice_insercao:
+                match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
+                if match:
+                    celula.set("r", match.group(1) + str(int(match.group(2)) + 1))
+        if numero >= indice_insercao:
+            linha.set("r", str(numero + 1))
 
-    nova = deepcopy(linha_fonte)
+    nova = linha_modelo_insercao
     nova.set("r", str(indice_insercao))
     coluna_rotulo = None
     for celula in nova.findall(_q("c")):
@@ -516,11 +554,14 @@ def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
         if formula is not None and formula.text:
             origem = f"{coluna}{linha}"
             destino = f"{coluna}{indice_insercao}"
+            formula.text = _ajustar_referencias_formula(
+                formula.text, indice_insercao)
             try:
-                formula.text = Translator(formula.text, origin=origem).translate_formula(destino)
+                formula.text = Translator("=" + formula.text, origin=origem).translate_formula(
+                    destino
+                ).lstrip("=")
             except Exception:
                 pass
-            formula.text = _ajustar_referencias_formula(formula.text, indice_insercao)
     if coluna_rotulo is None:
         return False
     celula_rotulo = next((c for c in nova.findall(_q("c"))

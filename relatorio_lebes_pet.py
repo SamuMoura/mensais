@@ -1,8 +1,8 @@
-"""Importação dedicada de reembolsos da Assistência Pet Lojas Lebes.
+"""Importação dedicada de reembolsos da Assistência Pet.
 
 A fonte é a exportação mensal Análises Sinistros, filtrada por Dt Pagto.
 O relatório original nunca é alterado: a gravação cria uma cópia XLSX e
-escreve PET LEBES como programa provisório, com aviso no relatório para revisão.
+escreve PET <CLIENTE> como programa provisório, com aviso no relatório para revisão.
 """
 from __future__ import annotations
 
@@ -35,6 +35,19 @@ AVISO_PROGRAMA = (
     "ATENÇÃO — Programa preenchido como PET LEBES (padrão provisório). "
     "O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar."
 )
+
+
+def _programa_pet(cliente_nome=None):
+    """Formata o programa provisório com o cliente selecionado."""
+    nome = " ".join(str(cliente_nome or "LEBES").split()).strip()
+    return f"PET {nome.upper()}" if nome else PROGRAMA_PADRAO
+
+
+def _aviso_programa(programa):
+    return (
+        f"ATENÇÃO — Programa preenchido como {programa} (padrão provisório). "
+        "O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar."
+    )
 COLUNAS_DESTINO = (
     "Data", "Programa", "Nome", "CPF", "Consulta", "Consulta Especialista",
     "Procedimentos Ambulatoriais", "Exame", "Cirurgia", "Internação",
@@ -356,7 +369,8 @@ def competencias_lebes_pet(caminho_base):
     return sorted(fonte["meses"])
 
 
-def simular_lebes_pet(caminho_relatorio, caminho_base, competencia, *, info_prevalidada=None):
+def simular_lebes_pet(caminho_relatorio, caminho_base, competencia, *, info_prevalidada=None,
+                      cliente_nome=None):
     info = info_prevalidada or validar_arquivos_lebes_pet(caminho_relatorio, caminho_base)
     caminhos = (str(Path(caminho_relatorio).expanduser().resolve()),
                 str(Path(caminho_base).expanduser().resolve()))
@@ -368,8 +382,11 @@ def simular_lebes_pet(caminho_relatorio, caminho_base, competencia, *, info_prev
     if (ano, mes) not in info["competencias"]:
         raise ErroRelatorioPet("A competência escolhida não aparece nas datas de pagamento da base.")
     fonte = _ler_fonte(caminho_base)
+    programa = _programa_pet(cliente_nome)
     registros = [r for r in fonte["registros"]
                  if (r.campos["data"].year, r.campos["data"].month) == (ano, mes)]
+    for registro in registros:
+        registro.campos["programa"] = programa
     existentes = info["destino"]["linhas_existentes_por_competencia"].get((ano, mes), 0)
     categorias = Counter()
     for registro in registros:
@@ -378,7 +395,7 @@ def simular_lebes_pet(caminho_relatorio, caminho_base, competencia, *, info_prev
                 categorias[nome] += 1
     avisos = list(info["avisos"])
     avisos.append(
-        f"Programa será preenchido como '{PROGRAMA_PADRAO}' em {len(registros)} registro(s); "
+        f"Programa será preenchido como '{programa}' em {len(registros)} registro(s); "
         "o agente deverá revisar e corrigir o plano no sistema."
     )
     if existentes:
@@ -413,7 +430,8 @@ def _tabela_da_aba(zipfile, caminho_planilha):
 
 
 def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
-                                competencia, *, sobrescrever=False, assinaturas_esperadas=None):
+                                competencia, *, sobrescrever=False, assinaturas_esperadas=None,
+                                cliente_nome=None):
     saida = Path(caminho_saida).expanduser().resolve()
     relatorio = Path(caminho_relatorio).expanduser().resolve()
     base = Path(caminho_base).expanduser().resolve()
@@ -428,7 +446,10 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
     assinaturas = assinaturas_arquivos(relatorio, base)
     if assinaturas_esperadas is not None and assinaturas != assinaturas_esperadas:
         raise ErroRelatorioPet("Um dos arquivos mudou desde a validação. Valide novamente antes de gravar.")
-    plano = simular_lebes_pet(relatorio, base, competencia)
+    programa = _programa_pet(cliente_nome)
+    aviso_programa = _aviso_programa(programa)
+    plano = simular_lebes_pet(
+        relatorio, base, competencia, cliente_nome=cliente_nome)
     if plano.existentes_na_competencia:
         raise ErroRelatorioPet(
             f"Já existem {plano.existentes_na_competencia} registros em Reembolsos Pet para "
@@ -472,7 +493,7 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
             if destino["b3_vazio"]:
                 substituicoes.update(_aplicar_updates_xml(
                     origem_zip, substituicoes, abas,
-                    [(ABA_DESTINO, "B3", AVISO_PROGRAMA)], epoch,
+                    [(ABA_DESTINO, "B3", aviso_programa)], epoch,
                     resolver_estilo_data))
             _forcar_recalculo(origem_zip, substituicoes)
             if styles_atualizados is not None:
@@ -515,14 +536,14 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
                         data = _data_excel(row[destino["colunas"]["Data"] - 1], check.epoch)
                         programa = row[destino["colunas"]["Programa"] - 1]
                         if (not data or (data.year, data.month) != plano.competencia
-                                or programa != PROGRAMA_PADRAO):
+                                or programa != _programa_pet(cliente_nome)):
                             raise ErroRelatorioPet("A verificação pós-gravação encontrou divergência nos novos registros.")
                         n += 1
                     if n != plano.total:
                         raise ErroRelatorioPet(
                             f"A verificação pós-gravação encontrou {n} de {plano.total} linhas esperadas."
                         )
-                    if destino["b3_vazio"] and ws["B3"].value != AVISO_PROGRAMA:
+                    if destino["b3_vazio"] and ws["B3"].value != aviso_programa:
                         raise ErroRelatorioPet("O aviso de revisão do Programa não foi preservado na saída.")
                 finally:
                     check.close()
@@ -541,7 +562,7 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
 def gravar_relatorio_mensal_com_pet(caminho_relatorio, caminho_acionamentos,
                                     caminho_base_pet, caminho_saida, competencia, *,
                                     selecao, resultado_previo, sobrescrever=False,
-                                    assinatura_base_pet_esperada=None):
+                                    assinatura_base_pet_esperada=None, cliente_nome=None):
     """Gera o relatório mensal RMS e acrescenta Reembolsos Pet à mesma saída.
 
     O estágio mensal é temporário. Só a gravação Pet publica atomicamente o
@@ -589,6 +610,7 @@ def gravar_relatorio_mensal_com_pet(caminho_relatorio, caminho_acionamentos,
             intermediario, caminho_base_pet, saida_temporaria, competencia,
             sobrescrever=False,
             assinaturas_esperadas=info_pet["assinaturas"],
+            cliente_nome=cliente_nome,
         )
         validacao_previa = getattr(resultado_previo, "validacao", None)
         if (validacao_previa is not None

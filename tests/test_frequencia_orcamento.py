@@ -63,6 +63,39 @@ class TestOrcamentoSemLinhaPropria(unittest.TestCase):
         self.assertIn("SUM(B3:B5)", formulas)
         self.assertEqual(root.find(f"{ns}dimension").get("ref"), "A1:D6")
 
+    def test_insere_orcamentos_expande_formulas_compartilhadas_e_ajusta_referencias(self):
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        raiz = ET.fromstring(self._xml_modelo_sem_orcamentos())
+        row3 = raiz.find(f".//{ns}row[@r='3']")
+        row4 = raiz.find(f".//{ns}row[@r='4']")
+        master = ET.SubElement(row3, f"{ns}c", {"r": "E3"})
+        ET.SubElement(master, f"{ns}f", {
+            "t": "shared", "ref": "E3:E4", "si": "9",
+        }).text = "D3/D$5"
+        follower = ET.SubElement(row4, f"{ns}c", {"r": "E4"})
+        ET.SubElement(follower, f"{ns}f", {"t": "shared", "si": "9"})
+
+        pacote = BytesIO()
+        with ZipFile(pacote, "w", ZIP_DEFLATED) as z:
+            z.writestr("xl/worksheets/sheet1.xml", ET.tostring(raiz))
+        pacote.seek(0)
+        with ZipFile(pacote) as z:
+            updated, *_ = _atualizar_aba(
+                z, "xl/worksheets/sheet1.xml",
+                {1: {"__demais__": 7, "__orcamento__": 4}}, {1},
+            )
+
+        result = ET.fromstring(updated)
+        formulas = {
+            cell.get("r"): cell.find(f"{ns}f")
+            for cell in result.findall(f".//{ns}c")
+            if cell.find(f"{ns}f") is not None
+        }
+        self.assertEqual(formulas["E3"].text, "D3/D$6")
+        self.assertEqual(formulas["E4"].text, "D4/D$6")
+        self.assertEqual(formulas["E5"].text, "D5/D$6")
+        self.assertTrue(all(f.get("t") != "shared" for f in formulas.values()))
+
     def test_sem_volume_de_orcamentos_mantem_template_sem_insercao(self):
         pacote = BytesIO()
         with ZipFile(pacote, "w", ZIP_DEFLATED) as z:
