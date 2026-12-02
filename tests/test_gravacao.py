@@ -3,14 +3,15 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 from filtro import criar_selecao
-from gravacao import gravar
+from gravacao import _planejar_indicadores_volume, gravar
 from processamento import ErroValidacao
 from tests.test_processamento import criar_origem, criar_relatorio
 from validacao import validar
@@ -94,6 +95,32 @@ class TestGravacao(unittest.TestCase):
     def test_bloqueia_saida_igual_ao_relatorio(self):
         with self.assertRaises(ErroValidacao):
             gravar(self.rel, self.ori, self.rel)
+
+    def test_indicador_crm_independente_da_frequencia_com_aviso_de_divergencia(self):
+        caminho = os.path.join(self.tmp.name, "indicadores.xlsx")
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Indicadores Mensais"
+        meses = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+                 "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+        ws.append(["Indicador", *meses])
+        ws.append(["Atendimentos totais", *([None] * 12)])
+        ws.append(["Atendimentos registrados (CRM)", *([None] * 12)])
+        wb.save(caminho)
+        wb.close()
+
+        resultado = SimpleNamespace(
+            atendimentos=[SimpleNamespace(campos={"data": datetime(2026, 10, 1)})
+                          for _ in range(3)],
+            online=[], avisos=[])
+        updates = _planejar_indicadores_volume(
+            caminho, resultado, {"total_geral_por_mes": {10: 4}})
+
+        self.assertIn(("Indicadores Mensais", "K2", 3), updates)
+        self.assertIn(("Indicadores Mensais", "K3", 3), updates)
+        self.assertEqual(len(resultado.avisos), 1)
+        self.assertIn("CRM) = 3", resultado.avisos[0].mensagem)
+        self.assertIn("Frequência = 4", resultado.avisos[0].mensagem)
 
 
 if __name__ == "__main__":

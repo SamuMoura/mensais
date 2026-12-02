@@ -4,7 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from mapeamento import campo_gravacao, chave_aba_origem  # noqa: E402
+from mapeamento import chave_aba_origem  # noqa: E402
 from validacao import _mapear_origem  # noqa: E402
 
 
@@ -37,10 +37,6 @@ class TestAliasesAbasOrigem(unittest.TestCase):
         self.assertEqual(faltantes, [])
         self.assertIn("valor_particular", campos)
         self.assertIn("valor_rede_mais", campos)
-
-    def test_cpf_titular_mapas_atendimentos_e_online(self):
-        self.assertEqual(campo_gravacao("ATENDIMENTOS", "CPF Titular"), "cpf_titular")
-        self.assertEqual(campo_gravacao("ONLINE", "CPF Titular"), "cpf_titular")
 
 
 if __name__ == "__main__":

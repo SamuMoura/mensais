@@ -7,7 +7,7 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 
-from bases_adicionais import _MARCADOR_TOTAL_FREQUENCIA, _mensais_telefone_aba
+from bases_adicionais import _mensais_telefone_aba
 from filtro import criar_selecao
 from gravacao import (
     FormulaExcel,
@@ -32,7 +32,7 @@ class TestIndicadoresVolume(unittest.TestCase):
         wb.save(caminho)
         wb.close()
 
-    def test_sem_telefonia_usa_detalhes_e_crm_usa_frequencia_com_formula_anual(self):
+    def test_sem_telefonia_usa_detalhes_e_avisa_divergencia_com_formula_anual(self):
         with TemporaryDirectory() as temp:
             caminho = Path(temp) / "modelo.xlsx"
             saida = Path(temp) / "saida.xlsx"
@@ -45,7 +45,9 @@ class TestIndicadoresVolume(unittest.TestCase):
             )
             por_celula = {(aba, celula): valor for aba, celula, valor in updates}
             self.assertEqual(por_celula[("Indicadores Mensais", "J2")], 2)
-            self.assertEqual(por_celula[("Indicadores Mensais", "J3")], 1)
+            self.assertEqual(por_celula[("Indicadores Mensais", "J3")], 2)
+            self.assertEqual(len(resultado.avisos), 1)
+            self.assertIn("Frequência = 1", resultado.avisos[0].mensagem)
             self.assertNotIn(("Indicadores Mensais", "N2"), por_celula)
             formula_anual = por_celula[("Indicadores Mensais", "N3")]
             self.assertIsInstance(formula_anual, FormulaExcel)
@@ -63,12 +65,12 @@ class TestIndicadoresVolume(unittest.TestCase):
             check = load_workbook(saida, data_only=False)
             ws = check["Indicadores Mensais"]
             self.assertEqual(ws["J2"].value, 2)
-            self.assertEqual(ws["J3"].value, 1)
+            self.assertEqual(ws["J3"].value, 2)
             self.assertEqual(ws["N2"].value, "=SUM(B2:M2)")
             self.assertEqual(ws["N3"].value, "=SUM(B3:M3)")
             check.close()
 
-    def test_com_telefonia_total_de_chamadas_substitui_fallback_detalhado(self):
+    def test_com_telefonia_total_de_chamadas_nao_substitui_crm(self):
         with TemporaryDirectory() as temp:
             caminho = Path(temp) / "modelo.xlsx"
             self._criar_modelo(caminho)
@@ -82,9 +84,7 @@ class TestIndicadoresVolume(unittest.TestCase):
             por_celula = {celula: valor for aba, celula, valor in updates
                           if aba == "Indicadores Mensais"}
             self.assertEqual(por_celula["J2"], 55)
-            self.assertEqual(
-                por_celula["J3"], (_MARCADOR_TOTAL_FREQUENCIA, 9)
-            )
+            self.assertNotIn("J3", por_celula)
 
 
 if __name__ == "__main__":

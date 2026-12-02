@@ -117,6 +117,78 @@ class TestOrcamentoSemLinhaPropria(unittest.TestCase):
         self.assertEqual(_quantidade_categoria(contagens_mes, "__orcamento__", por_categoria), 4)
         self.assertNotIn("__orcamento__", _categorias_sem_linha(contagens, por_categoria))
 
+    def test_categorias_sem_linha_propria_agregam_em_duvidas_sem_agregar_orcamento(self):
+        por_categoria = {
+            "duvidas e informacoes": (10, object()),
+            "__demais__": (11, object()),
+            "__orcamento__": (12, object()),
+        }
+        contagens_mes = {
+            "duvidas e informacoes": 20,
+            "inclusao/exclusao de dependentes": 5,
+            "subsidio em medicamentos": 2,
+            "__orcamento__": 31,
+        }
+        self.assertEqual(
+            _quantidade_categoria(contagens_mes, "duvidas e informacoes", por_categoria), 27)
+        self.assertEqual(
+            _quantidade_categoria(contagens_mes, "__orcamento__", por_categoria), 31)
+        self.assertEqual(
+            _categorias_sem_linha({10: contagens_mes}, por_categoria), {})
+
+    def test_motivo_sem_regra_preserva_rotulo_para_avisar_usuario(self):
+        linha = SimpleNamespace(
+            campos={"motivo": "Validação de cadastro", "especialidade": ""},
+            cliente_chave="plugin", aba_origem="ACIONAMENTOS")
+        categoria = _categoria(linha)
+        self.assertEqual(categoria, "__fallback_sem_regra__:validacao de cadastro")
+
+    def test_grava_fallback_em_duvidas_mantem_orcamento_separado_e_expoe_aviso(self):
+        xml = '''<?xml version="1.0" encoding="UTF-8"?>
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <dimension ref="A1:D6"/><sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Janeiro</t></is></c>
+              <c r="C1" t="inlineStr"><is><t>Fevereiro</t></is></c></row>
+            <row r="2"><c r="A2" t="inlineStr"><is><t>Solicitação</t></is></c>
+              <c r="B2" t="inlineStr"><is><t>Quantidade</t></is></c>
+              <c r="D2" t="inlineStr"><is><t>Quantidade</t></is></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>Dúvidas e Informações</t></is></c>
+              <c r="B3"><v>0</v></c><c r="D3"><v>0</v></c></row>
+            <row r="4"><c r="A4" t="inlineStr"><is><t>Demais agendamentos</t></is></c>
+              <c r="B4"><v>0</v></c><c r="D4"><v>0</v></c></row>
+            <row r="5"><c r="A5" t="inlineStr"><is><t>Check-Up</t></is></c>
+              <c r="B5"><v>0</v></c><c r="D5"><v>0</v></c></row>
+            <row r="6"><c r="A6" t="inlineStr"><is><t>Total Geral</t></is></c>
+              <c r="B6"><f>SUM(B3:B5)</f></c><c r="D6"><f>SUM(D3:D5)</f></c></row>
+          </sheetData></worksheet>'''.encode("utf-8")
+        pacote = BytesIO()
+        caminho = "xl/worksheets/sheet1.xml"
+        with ZipFile(pacote, "w", ZIP_DEFLATED) as z:
+            z.writestr(caminho, xml)
+        pacote.seek(0)
+        contagens = {1: {
+            "duvidas e informacoes": 3,
+            "inclusao/exclusao de dependentes": 2,
+            "__fallback_sem_regra__:validacao de cadastro": 1,
+            "__demais__": 7,
+            "__orcamento__": 4,
+        }}
+        with ZipFile(pacote) as z:
+            atualizado, _, sem_linha, totais, categorias = _atualizar_aba(
+                z, caminho, contagens, {1})
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        root = ET.fromstring(atualizado)
+        valores = {c.get("r"): c.find(f"{ns}v").text
+                   for c in root.findall(f".//{ns}c")
+                   if c.find(f"{ns}v") is not None}
+        self.assertEqual(valores["B3"], "6")
+        self.assertEqual(valores["B4"], "7")
+        self.assertEqual(valores["B5"], "4")
+        self.assertEqual(totais, {1: 17})
+        self.assertEqual(
+            sem_linha, {"__fallback_aviso__:validacao de cadastro": 1})
+        self.assertIn("__orcamento__", categorias)
+
 
 class TestCheckUpTopmed(unittest.TestCase):
     def test_planos_mulher_contam_como_checkup_na_tabela_geral(self):
