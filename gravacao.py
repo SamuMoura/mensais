@@ -431,7 +431,7 @@ def _atualizar_celula(celula, valor, epoch, resolver_estilo_data):
 
 
 def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
-    """Planeja totais mensais de CRM e fórmulas anuais a partir das linhas importadas."""
+    """Planeja totais mensais e alerta divergências entre CRM e Frequência."""
     from frequencia import _data_valor
 
     contagens = defaultdict(int)
@@ -450,6 +450,7 @@ def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
              "julho", "agosto", "setembro", "outubro", "novembro", "dezembro")
     numero_mes = {normalizar(nome): idx for idx, nome in enumerate(meses, 1)}
     updates = []
+    divergencias_alertadas = set()
     wb = load_workbook(relatorio, read_only=True, data_only=False)
     try:
         alvos = [nome for nome in wb.sheetnames
@@ -491,9 +492,22 @@ def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
                     if rotulo == "atendimentos totais":
                         valor = detalhes  # será substituído por telefonia se ela foi anexada.
                     else:
-                        valor = total_frequencia.get(mes)
-                        if valor is None or (valor == 0 and detalhes):
-                            valor = detalhes
+                        # CRM representa as linhas efetivamente importadas, não
+                        # o total agregado da aba Frequência.
+                        valor = detalhes
+                        frequencia = total_frequencia.get(mes)
+                        if (frequencia is not None and frequencia != detalhes
+                                and mes not in divergencias_alertadas):
+                            detalhes_texto = f"{detalhes:,}".replace(",", ".")
+                            frequencia_texto = f"{frequencia:,}".replace(",", ".")
+                            resultado.avisos.append(Ocorrencia(
+                                "(frequência)", 0,
+                                f"Divergência em {mes:02d}/{ano_atual}: Atendimentos registrados "
+                                f"(CRM) = {detalhes_texto}, enquanto o Total Geral da Frequência = "
+                                f"{frequencia_texto}. Os valores foram mantidos independentes; "
+                                "revise as categorias e os registros do mês."
+                            ))
+                            divergencias_alertadas.add(mes)
                     updates.append((nome, f"{get_column_letter(col)}{row_num}", int(valor)))
                 valor_anual = (row[anual_col - 1]
                                if anual_col and anual_col <= len(row) else None)
@@ -1022,6 +1036,15 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
                     "(frequência)", 0,
                     f"O modelo não possui linha para '{rotulo}'; "
                     f"{quantidade} ocorrência(s) não foram contabilizadas na frequência."
+                ))
+            for categoria, quantidade in frequencia_resumo.get(
+                    "categorias_fallback_sem_regra", {}).items():
+                rotulo = categoria.replace("_", " ").title()
+                resultado.avisos.append(Ocorrencia(
+                    "(frequência)", 0,
+                    f"A categoria '{rotulo}' ainda não tem regra específica na frequência; "
+                    f"{quantidade} ocorrência(s) foram agregadas em 'Dúvidas e Informações'. "
+                    "Revise a classificação e defina uma regra se necessário."
                 ))
             if (frequencia_xml or indicadores_xml) and "xl/calcChain.xml" in origem_zip.namelist():
                 # As células de quantidade podem deixar de ser fórmulas. O

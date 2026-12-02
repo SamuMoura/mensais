@@ -38,6 +38,11 @@ _ESPECIALIDADES_FREQUENCIA = frozenset({
     "ortopedia e traumatologia", "pediatria", "exame de analises clinicas",
     "exame de imagem",
 })
+_FALLBACK_SEM_REGRA_PREFIX = "__fallback_sem_regra__:"
+_FALLBACK_AVISO_PREFIX = "__fallback_aviso__:"
+_CATEGORIAS_COM_FALLBACK_PROPRIO = frozenset({
+    "__orcamento__", "__teleconsultas__", "__tele_psicologia__", "__triagem__",
+})
 
 
 def _q(nome):
@@ -202,9 +207,9 @@ def _categoria(linha):
     }
     if motivo in categorias:
         return categorias[motivo]
-    if aba == "acionamentos":
-        return "__duvidas_fallback__"
-    return motivo or "__demais__"
+    # Motivos ainda sem regra explícita seguem para Dúvidas e Informações,
+    # mas preservamos o rótulo para avisar o usuário e permitir revisão.
+    return _FALLBACK_SEM_REGRA_PREFIX + (motivo or "motivo nao informado")
 
 
 def _especialidade_frequencia(valor):
@@ -426,14 +431,16 @@ def _localizar_estrutura(raiz, compartilhadas, secao=None):
 def _categorias_sem_linha(contagens, por_categoria):
     """Soma categorias com eventos que o modelo não possui como linha própria."""
     disponiveis = set(por_categoria)
-    if "__demais__" in disponiveis and "__orcamento__" not in disponiveis:
-        # O orçamento continua contabilizado, agregado em Demais agendamentos,
-        # quando o modelo não oferece uma linha específica para Orçamentos.
-        disponiveis.add("__orcamento__")
     if "__teleconsultas__" in disponiveis and "__tele_psicologia__" not in disponiveis:
         disponiveis.add("__tele_psicologia__")  # agregada na linha genérica
     if "__teleconsultas__" in disponiveis and "__triagem__" not in disponiveis:
         disponiveis.add("__triagem__")  # agregada se não houver linha de triagem
+    if "duvidas e informacoes" in disponiveis:
+        for por_mes in contagens.values():
+            for categoria, quantidade in por_mes.items():
+                if (quantidade and categoria not in disponiveis
+                        and categoria not in _CATEGORIAS_COM_FALLBACK_PROPRIO):
+                    disponiveis.add(categoria)
     totais = defaultdict(int)
     for por_mes in contagens.values():
         for categoria, quantidade in por_mes.items():
@@ -445,12 +452,16 @@ def _categorias_sem_linha(contagens, por_categoria):
 def _quantidade_categoria(por_mes, categoria, por_categoria):
     """Calcula o valor de destino, aplicando agregações permitidas pelo modelo."""
     valor = por_mes.get(categoria, 0)
-    if categoria == "__demais__" and "__orcamento__" not in por_categoria:
-        valor += por_mes.get("__orcamento__", 0)
     if categoria == "__teleconsultas__" and "__tele_psicologia__" not in por_categoria:
         valor += por_mes.get("__tele_psicologia__", 0)
     if categoria == "__teleconsultas__" and "__triagem__" not in por_categoria:
         valor += por_mes.get("__triagem__", 0)
+    if categoria == "duvidas e informacoes":
+        valor += sum(
+            quantidade for chave, quantidade in por_mes.items()
+            if chave not in por_categoria
+            and chave not in _CATEGORIAS_COM_FALLBACK_PROPRIO
+        )
     return valor
 
 
@@ -619,6 +630,13 @@ def _atualizar_aba(zipfile, caminho, contagens, meses, *, secao=None,
         return None, "", {}, {}, set()
     linhas, quantidade_mes, por_categoria = estrutura
     sem_linha = _categorias_sem_linha(contagens, por_categoria)
+    if secao is None and "duvidas e informacoes" in por_categoria:
+        for por_mes in contagens.values():
+            for categoria, quantidade in por_mes.items():
+                if quantidade and categoria.startswith(_FALLBACK_SEM_REGRA_PREFIX):
+                    rotulo = categoria[len(_FALLBACK_SEM_REGRA_PREFIX):]
+                    chave_aviso = _FALLBACK_AVISO_PREFIX + rotulo
+                    sem_linha[chave_aviso] = sem_linha.get(chave_aviso, 0) + quantidade
     totais_por_mes = {}
     for coluna, mes in quantidade_mes.items():
         if mes not in meses:
@@ -654,6 +672,7 @@ def atualizar_frequencias(zipfile, abas, resultado):
     substituicoes = {}
     atualizadas = []
     sem_linha_total = defaultdict(int)
+    fallback_sem_regra = defaultdict(int)
     totais_gerais = defaultdict(int)
     totais_por_grupo = {}
     total_77med_por_mes = {}
@@ -673,7 +692,11 @@ def atualizar_frequencias(zipfile, abas, resultado):
             for mes, total in totais.items():
                 totais_gerais[mes] += total
             for categoria, quantidade in sem_linha.items():
-                sem_linha_total[categoria] += quantidade
+                if categoria.startswith(_FALLBACK_AVISO_PREFIX):
+                    rotulo = categoria[len(_FALLBACK_AVISO_PREFIX):]
+                    fallback_sem_regra[rotulo] += quantidade
+                else:
+                    sem_linha_total[categoria] += quantidade
             if bucket == "padrao" and "__teleconsultas__" in categorias_destino:
                 for mes, categorias in contagens[bucket].items():
                     teleconsultas = categorias.get("__teleconsultas__", 0)
@@ -717,12 +740,14 @@ def atualizar_frequencias(zipfile, abas, resultado):
             substituicoes[caminho] = xml
             atualizadas.append(nome)
             for categoria, quantidade in sem_linha.items():
-                sem_linha_total[categoria] += quantidade
+                if not categoria.startswith(_FALLBACK_AVISO_PREFIX):
+                    sem_linha_total[categoria] += quantidade
     return substituicoes, {
         "ano": ano,
         "meses": tuple(sorted(meses)),
         "abas": tuple(atualizadas),
         "categorias_sem_linha": dict(sem_linha_total),
+        "categorias_fallback_sem_regra": dict(fallback_sem_regra),
         "total_geral_por_mes": dict(totais_gerais),
         "total_geral_por_mes_por_grupo": totais_por_grupo,
         "total_77med_por_mes": total_77med_por_mes,

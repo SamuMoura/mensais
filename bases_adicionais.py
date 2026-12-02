@@ -613,15 +613,12 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
                             updates.extend(planned)
                 finally:
                     wb_formula.close()
-        # Indicadores consolidados: com base telefônica anexada, total é a
-        # soma das chamadas; CRM recebe o Total Geral da Frequência.
+        # Indicadores consolidados: com base telefônica anexada, Atendimentos
+        # totais é a soma das chamadas. CRM permanece calculado pelos registros
+        # importados, independentemente do Total Geral da Frequência.
         if linhas_por_agente:
             indicadores = {
                 "atendimentos totais": sum(v["recebidas"] for v in linhas_por_agente.values()),
-                "atendimentos registrados (crm)": (_MARCADOR_TOTAL_FREQUENCIA,
-                                                     _mes_numero(mes_nome)),
-                "atendimentos registrados crm": (_MARCADOR_TOTAL_FREQUENCIA,
-                                                   _mes_numero(mes_nome)),
             }
             for r, row in enumerate(matriz):
                 label = next((normalizar(v) for v in row[:5] if v), "")
