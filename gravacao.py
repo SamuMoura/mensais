@@ -434,6 +434,9 @@ def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
     """Planeja totais mensais e alerta divergências entre CRM e Frequência."""
     from frequencia import _data_valor
 
+    if getattr(resultado, "avisos", None) is None:
+        resultado.avisos = []
+
     contagens = defaultdict(int)
     anos = []
     for registro in list(resultado.atendimentos) + list(resultado.online):
