@@ -23,6 +23,7 @@ _MOTIVOS_FREQUENCIA_CONHECIDOS = frozenset({
     "orcamento de exame", "orcamentos", "orcamento de consulta/exame",
     "orcamento de consulta/examaes", "orcamento consulta e exame",
     "orientacao de triagem", "triagem", "orientacao saude",
+    "campanha mensal",
 })
 
 

@@ -92,10 +92,16 @@ ESQUEMA_LEITURA_DESTINO = {
 
 # Aliases de abas de origem (nome normalizado -> nome de exibição).
 ABAS_ORIGEM = {
+    # Base principal de acionamentos: nomes usados em outubro e novembro.
     "acionamentos": "ACIONAMENTOS", "acionamento": "ACIONAMENTOS",
+    "atendimento": "ACIONAMENTOS",
+    # Agendamentos: somente nomes genéricos; abas com status real não são
+    # aliases, pois possuem regras/status diferentes e não devem ser misturadas.
     "agendamentos": "AGENDAMENTOS", "agendamento": "AGENDAMENTOS",
+    # Teleconsulta / telessaúde.
     "telessaude": "TELESSAÚDE", "telesaude": "TELESSAÚDE",
-    "teleconsultas": "TELESSAÚDE",
+    "tele saude": "TELESSAÚDE", "teleconsultas": "TELESSAÚDE",
+    # Contato ativo.
     "contato ativo e cobranca": "CONTATO ATIVO E COBRANÇA",
     "contato ativo": "CONTATO ATIVO E COBRANÇA",
 }
@@ -114,10 +120,10 @@ ALIAS_DESTINO = {
 
 # Campo lógico -> cabeçalhos aceitos na origem (normalizados), por prioridade.
 CAMPOS_ORIGEM = {
-    "data": ["data criacao", "data"],
+    "data": ["data criacao", "data", "data do atendimento"],
     "canal": ["canal contato"],
     "programa": ["plano"],
-    "nome": ["nome"],
+    "nome": ["nome", "nome do usuario"],
     "cpf": ["cpf"],
     "tipo_usuario": ["tipo usuario"],
     "cidade": ["cidade"],
@@ -125,7 +131,7 @@ CAMPOS_ORIGEM = {
     "motivo": ["tipo solicitacao"],
     "submotivo": ["submotivo solicitacao"],
     "especialidade": ["especialidade"],
-    "status": ["status"],
+    "status": ["status", "observacao"],
     "data_resposta": ["data envio ao cliente"],
     "tempo_resposta": ["sla retorno"],
     "valor_particular": ["valor particular", "valor particular - (confirmado)"],

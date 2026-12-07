@@ -63,6 +63,31 @@ class TestOrcamentoSemLinhaPropria(unittest.TestCase):
         self.assertIn("SUM(B3:B5)", formulas)
         self.assertEqual(root.find(f"{ns}dimension").get("ref"), "A1:D6")
 
+    def test_campanha_mensal_tem_categoria_propria(self):
+        linha = SimpleNamespace(
+            campos={"motivo": "CAMPANHA MENSAL", "especialidade": ""},
+            cliente_chave="cliente", aba_origem="ACIONAMENTOS")
+        self.assertEqual(_categoria(linha), "__campanha_mensal__")
+        self.assertEqual(_categoria_linha("Campanha Mensal"), "__campanha_mensal__")
+
+    def test_insere_linha_campanha_mensal_quando_ha_volume(self):
+        pacote = BytesIO()
+        with ZipFile(pacote, "w", ZIP_DEFLATED) as z:
+            z.writestr("xl/worksheets/sheet1.xml", self._xml_modelo_sem_orcamentos())
+        pacote.seek(0)
+        with ZipFile(pacote) as z:
+            updated, _path, sem_linha, totais, cats = _atualizar_aba(
+                z, "xl/worksheets/sheet1.xml",
+                {1: {"__demais__": 7, "__campanha_mensal__": 4}}, {1})
+        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        root = ET.fromstring(updated)
+        linhas = root.findall(f".//{ns}row")
+        rotulos = ["".join(el.text or "" for el in row.iter(f"{ns}t")) for row in linhas]
+        self.assertIn("Campanha Mensal", rotulos)
+        self.assertIn("__campanha_mensal__", cats)
+        self.assertEqual(totais, {1: 11})
+        self.assertEqual(sem_linha, {})
+
     def test_insere_orcamentos_expande_formulas_compartilhadas_e_ajusta_referencias(self):
         ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
         raiz = ET.fromstring(self._xml_modelo_sem_orcamentos())

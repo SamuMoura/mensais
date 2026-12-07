@@ -12,6 +12,9 @@ from processamento import _motivo_frequencia_conhecido  # noqa: E402
 
 
 class TestElogioNaFrequencia(unittest.TestCase):
+    def test_campanha_mensal_e_motivo_conhecido_na_simulacao(self):
+        self.assertTrue(_motivo_frequencia_conhecido("CAMPANHA MENSAL"))
+
     def test_ao_acionamento_e_contabilizado_em_duvidas_e_informacoes(self):
         self.assertTrue(_motivo_frequencia_conhecido("Elogio"))
         decisao = regras.classificar({"motivo": "Elogio"})

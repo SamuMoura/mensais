@@ -41,7 +41,8 @@ _ESPECIALIDADES_FREQUENCIA = frozenset({
 _FALLBACK_SEM_REGRA_PREFIX = "__fallback_sem_regra__:"
 _FALLBACK_AVISO_PREFIX = "__fallback_aviso__:"
 _CATEGORIAS_COM_FALLBACK_PROPRIO = frozenset({
-    "__orcamento__", "__teleconsultas__", "__tele_psicologia__", "__triagem__",
+    "__orcamento__", "__campanha_mensal__", "__teleconsultas__",
+    "__tele_psicologia__", "__triagem__",
 })
 
 
@@ -170,6 +171,8 @@ def _categoria(linha):
         return "cancelamento" if linha.cliente_chave == normalizar("FortBrasil") else None
     if "orcament" in motivo:
         return "__orcamento__"
+    if motivo == "campanha mensal":
+        return "__campanha_mensal__"
     if motivo in {"consulta anual medicfacil"}:
         return "consulta anual"
     if motivo in {"checkup", "check up", "check-up"}:
@@ -254,6 +257,8 @@ def _categoria_linha(rotulo):
         return "__demais__"
     if chave in {"check-up mulher", "check up mulher", "checkup mulher"}:
         return "check-up mulher"
+    if chave in {"campanha mensal", "campanhas mensais"}:
+        return "__campanha_mensal__"
     if chave in {
         "orcamento", "orcamentos", "orcamento de consulta/exame",
         "orcamento de consulta / exame",
@@ -513,16 +518,15 @@ def _expandir_formulas_compartilhadas(raiz):
             formula.attrib.pop(atributo, None)
 
 
-def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
-    """Insere uma linha Orçamentos abaixo de Demais, copiando formato e fórmulas."""
+def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo):
+    """Insere uma categoria abaixo de Demais, copiando formato e fórmulas."""
     estrutura = _localizar_estrutura(raiz, compartilhadas)
     if estrutura is None:
         return False
     linhas, _quantidade_mes, por_categoria = estrutura
-    if "__orcamento__" in por_categoria:
+    if categoria in por_categoria:
         return False
-    if not any(por_mes.get("__orcamento__", 0)
-               for por_mes in contagens.values()):
+    if not any(por_mes.get(categoria, 0) for por_mes in contagens.values()):
         return False
     demais = por_categoria.get("__demais__")
     if not demais:
@@ -584,7 +588,7 @@ def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
         celula_rotulo.remove(filho)
     celula_rotulo.set("t", "inlineStr")
     inline = ET.SubElement(celula_rotulo, _q("is"))
-    ET.SubElement(inline, _q("t")).text = "Orçamentos"
+    ET.SubElement(inline, _q("t")).text = rotulo
 
     atualizadas = [linha for linha in dados.findall(_q("row"))]
     atualizadas.append(nova)
@@ -607,6 +611,12 @@ def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
     return True
 
 
+def _inserir_linha_orcamentos(raiz, compartilhadas, contagens):
+    """Mantém o ponto de entrada histórico da inserção de Orçamentos."""
+    return _inserir_linha_categoria(
+        raiz, compartilhadas, contagens, "__orcamento__", "Orçamentos")
+
+
 def _ajustar_intervalo(valor, linha_inserida):
     """Desloca limites de intervalos A1 no XML ao inserir uma linha."""
     padrao = re.compile(r"(?<![A-Za-z0-9_])(\$?[A-Z]{1,3}\$?)(\d+)")
@@ -624,6 +634,10 @@ def _atualizar_aba(zipfile, caminho, contagens, meses, *, secao=None,
     raiz = ET.fromstring(original)
     compartilhadas = _compartilhadas(zipfile)
     if secao is None:
+        # Inserções independentes, com a mesma regra de Orçamentos: somente
+        # quando há volume e o modelo ainda não possui a linha específica.
+        _inserir_linha_categoria(
+            raiz, compartilhadas, contagens, "__campanha_mensal__", "Campanha Mensal")
         _inserir_linha_orcamentos(raiz, compartilhadas, contagens)
     estrutura = _localizar_estrutura(raiz, compartilhadas, secao=secao)
     if estrutura is None:
