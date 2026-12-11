@@ -19,7 +19,9 @@ App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e b
 ## Comandos
 
 ```bash
+pip install -r requirements.txt -r requirements-dev.txt   # coverage e ruff
 python -m unittest discover -s tests -v        # suíte oficial (CI)
+python -m coverage run -m unittest discover -s tests && python -m coverage report --omit "tests/*"
 python -m pytest -q                            # alternativa
 python -m compileall -q .
 ruff check --exclude venv .                    # lint (ainda não configurado no CI)
@@ -95,5 +97,5 @@ Repositório: https://github.com/SamuMoura/mensais (branch principal: `main`).
 ## Pontos frágeis conhecidos
 
 - Funções muito longas: `gravacao._atualizar_planilha_em_fluxo`, `gravacao.gravar`, `bases_adicionais._mensais_telefone_aba`, `bases_nps.simular_nps`, `bases_nps.escrever_nps_xml`. Só refatorar com testes cobrindo antes.
-- Cobertura baixa: `relatorio_resumido.py` (0%), `relatorio_lebes_pet.py` (~14%), `bases_adicionais.py` (~30%).
+- Cobertura (após a Fase 2): `relatorio_resumido.py` ~93%, `relatorio_lebes_pet.py` ~86%, `bases_adicionais.py` ~81%; total ~74%. Testes novos devem herdar de `unittest.TestCase`: o CI não roda funções no estilo pytest.
 - Testes sintéticos não substituem a conferência visual final no Excel com modelos reais.
