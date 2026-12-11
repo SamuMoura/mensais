@@ -89,6 +89,13 @@ class TestConversao(unittest.TestCase):
         self.assertTrue(perfil[0].endswith("/lo_profile"))
         self.assertNotIn(destino_dir, perfil[0])
 
+    def test_disponibilidade_depende_so_do_libreoffice(self):
+        with patch("conversao.shutil.which", return_value=None), \
+             patch.dict(os.environ, {"ProgramFiles": "", "ProgramFiles(x86)": ""}):
+            self.assertFalse(conversao.conversao_xlsb_disponivel())
+        with patch("conversao.shutil.which", return_value="/usr/bin/soffice"):
+            self.assertTrue(conversao.conversao_xlsb_disponivel())
+
 
 if __name__ == "__main__":
     unittest.main()

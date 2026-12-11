@@ -62,48 +62,7 @@ def _comando_libreoffice(executavel: str, origem: Path, destino_dir: Path,
 
 
 def conversao_xlsb_disponivel() -> bool:
-    return executavel_libreoffice() is not None or excel_com_disponivel()
-
-
-def excel_com_disponivel() -> bool:
-    """Informa se pywin32 e Excel COM estão disponíveis no Windows."""
-    try:
-        import win32com.client  # noqa: F401
-    except (ImportError, ModuleNotFoundError):
-        return False
-    return callable(getattr(win32com.client, "DispatchEx", None))
-
-
-def _converter_com_excel(origem: Path, esperado: Path) -> bool:
-    """Converte via Excel instalado, sem exibir janelas ao usuário."""
-    try:
-        import win32com.client
-    except (ImportError, ModuleNotFoundError):
-        return False
-
-    excel = None
-    livro = None
-    try:
-        excel = win32com.client.DispatchEx("Excel.Application")
-        excel.Visible = False
-        excel.DisplayAlerts = False
-        livro = excel.Workbooks.Open(str(origem), UpdateLinks=0, ReadOnly=True)
-        # 51 = xlOpenXMLWorkbook (.xlsx), sem macros.
-        livro.SaveAs(str(esperado), FileFormat=51)
-        return esperado.is_file()
-    except Exception:
-        return False
-    finally:
-        if livro is not None:
-            try:
-                livro.Close(SaveChanges=False)
-            except Exception:
-                pass
-        if excel is not None:
-            try:
-                excel.Quit()
-            except Exception:
-                pass
+    return executavel_libreoffice() is not None
 
 
 def converter_xlsb_para_xlsx(caminho: str | Path, diretorio_destino: str | Path) -> Path:
@@ -122,8 +81,6 @@ def converter_xlsb_para_xlsx(caminho: str | Path, diretorio_destino: str | Path)
         )
     destino_dir.mkdir(parents=True, exist_ok=True)
     esperado = destino_dir / f"{origem.stem}.xlsx"
-    if _converter_com_excel(origem, esperado):
-        return esperado
     try:
         with tempfile.TemporaryDirectory(prefix="automacao_lo_perfil_",
                                          ignore_cleanup_errors=True) as perfil_dir:

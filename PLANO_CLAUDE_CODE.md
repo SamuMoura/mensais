@@ -45,7 +45,7 @@ Repositório: https://github.com/SamuMoura/mensais
 - **Problema:** em `converter_xlsb_para_xlsx`, o Excel COM só é tentado **depois** de exigir LibreOffice; sem LibreOffice, levanta erro mesmo com Excel instalado. Além disso `pywin32` não está no `requirements.txt` nem no `.spec`, então no `.exe` esse caminho nunca funciona.
 - **Decisão do Samuel antes de executar** (perguntar se não estiver marcada):
   - [ ] **A — Ativar o Excel COM** (recomendado: em máquina corporativa costuma haver Excel e não LibreOffice): (a) tentar Excel COM antes de exigir LibreOffice; só levantar "LibreOffice não está instalado" se nenhum dos dois estiver disponível; (b) adicionar `pywin32>=306; sys_platform == "win32"` ao `requirements.txt`; (c) no `.spec`, adicionar `win32com`, `win32com.client`, `pythoncom`, `pywintypes` em `hiddenimports`; (d) atualizar README ("Excel ou LibreOffice").
-  - [ ] **B — Remover o Excel COM** (o antigo documento de contexto dizia que o projeto não depende de COM/pywin32): apagar `excel_com_disponivel` e `_converter_com_excel` e ajustar `conversao_xlsb_disponivel`.
+  - [x] **B — Remover o Excel COM** (o antigo documento de contexto dizia que o projeto não depende de COM/pywin32): apagar `excel_com_disponivel` e `_converter_com_excel` e ajustar `conversao_xlsb_disponivel`.
 - **Aceite (A):** teste com `executavel_libreoffice` → `None` e `_converter_com_excel` mockado → `True`: a função devolve o `.xlsx` esperado sem erro. **Aceite (B):** `grep -n win32 conversao.py` vazio; testes verdes.
 
 ### T1.6 — README × regra FortBrasil
