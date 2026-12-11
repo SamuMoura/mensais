@@ -8,6 +8,7 @@ para a exportação. O arquivo original nunca é alterado.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -18,8 +19,46 @@ class ConversaoFormatoError(RuntimeError):
     """Falha controlada ao converter um modelo para um formato gravável."""
 
 
+def _candidatos_program_files() -> list[Path]:
+    """Caminhos do instalador padrão do LibreOffice no Windows.
+
+    O instalador não coloca o ``soffice.exe`` no PATH, então ``shutil.which``
+    não o encontra mesmo com o LibreOffice instalado.
+    """
+    candidatos = []
+    for variavel in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(variavel)
+        if base:
+            candidatos.append(Path(base) / "LibreOffice" / "program" / "soffice.exe")
+    return candidatos
+
+
 def executavel_libreoffice() -> str | None:
-    return shutil.which("libreoffice") or shutil.which("soffice")
+    encontrado = shutil.which("libreoffice") or shutil.which("soffice")
+    if encontrado:
+        return encontrado
+    for candidato in _candidatos_program_files():
+        if candidato.is_file():
+            return str(candidato)
+    return None
+
+
+def _comando_libreoffice(executavel: str, origem: Path, destino_dir: Path,
+                         perfil_dir: Path) -> list[str]:
+    """Monta o comando de conversão com um perfil de usuário isolado.
+
+    Com o LibreOffice já aberto pelo usuário, ``--convert-to`` costuma terminar
+    sem gerar o arquivo; um perfil temporário próprio evita esse conflito.
+    """
+    perfil = (Path(perfil_dir).resolve() / "lo_profile").as_uri()
+    return [
+        executavel,
+        f"-env:UserInstallation={perfil}",
+        "--headless",
+        "--convert-to", "xlsx",
+        "--outdir", str(destino_dir),
+        str(origem),
+    ]
 
 
 def conversao_xlsb_disponivel() -> bool:
@@ -85,21 +124,17 @@ def converter_xlsb_para_xlsx(caminho: str | Path, diretorio_destino: str | Path)
     esperado = destino_dir / f"{origem.stem}.xlsx"
     if _converter_com_excel(origem, esperado):
         return esperado
-    comando = [
-        executavel,
-        "--headless",
-        "--convert-to", "xlsx",
-        "--outdir", str(destino_dir),
-        str(origem),
-    ]
     try:
-        processo = subprocess.run(
-            comando,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
+        with tempfile.TemporaryDirectory(prefix="automacao_lo_perfil_",
+                                         ignore_cleanup_errors=True) as perfil_dir:
+            comando = _comando_libreoffice(executavel, origem, destino_dir, Path(perfil_dir))
+            processo = subprocess.run(
+                comando,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ConversaoFormatoError(
             f"Falha ao executar a conversão temporária do modelo XLSB: {type(exc).__name__}."
