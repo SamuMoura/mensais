@@ -1,0 +1,137 @@
+# Plano de execução para o Claude Code
+
+Cada tarefa é independente, pequena e verificável. Execute **uma por vez**, na ordem.
+Antes de começar: leia `CLAUDE.md` (principalmente "Git, versão e release").
+Repositório: https://github.com/SamuMoura/mensais
+
+**Fluxo de cada fase**
+1. `git switch main && git pull`, depois `git switch -c fase-N-<nome>`.
+2. Para cada tarefa: testes verdes antes → implementar → testes verdes depois → commit `TN.M: ...`.
+3. No fim da fase: atualizar a versão se a fase pedir (ver "Versão" em cada fase) → commit `Versão X.Y.Z`.
+4. `git push -u origin fase-N-<nome>` e `gh pr create --base main` com a lista de tarefas feitas e o resumo das mudanças.
+5. Esperar o CI do PR ficar verde (`gh pr checks --watch`). Se falhar, corrigir na mesma branch.
+6. **Parar e pedir autorização ao Samuel** para o merge. Depois do merge, perguntar se ele quer criar a tag/release.
+
+**Regras para todas as tarefas**
+- Suíte: `python -m unittest discover -s tests` (hoje: 69 testes OK). Nunca commitar com teste vermelho.
+- Não mudar comportamento fora do escopo da tarefa. Se encontrar outro problema, anote no fim deste arquivo em "Achados" e siga.
+- Commitar também as mudanças neste arquivo (caixas marcadas, Achados).
+
+---
+
+## Fase 1 — Correções pequenas e seguras
+
+### T1.1 — `__all__` quebrado em `relatorio_resumido.py`
+- **Problema:** `__all__` exporta `TELESSAÚDE_COLUNAS`, mas a constante se chama `TELESSAUDE_COLUNAS` (linha ~680). `from relatorio_resumido import *` gera `AttributeError`.
+- **Fazer:** corrigir o nome no `__all__`.
+- **Aceite:** `python -c "from relatorio_resumido import *"` roda sem erro.
+
+### T1.2 — Chave duplicada no dicionário de aliases
+- **Problema:** `relatorio_resumido.py` ~linha 260: `"telessaude"` aparece duas vezes no mesmo dict.
+- **Fazer:** remover a duplicata.
+- **Aceite:** `ruff check --select F601 relatorio_resumido.py` limpo.
+
+### T1.3 — Limpeza de imports e variáveis mortas
+- **Fazer:** `ruff check --select F401,F841,B033 --exclude venv .` e corrigir tudo. Em `bases_nps.py` (`linhas_nao_mes`), `bases_adicionais.py` (`abas_colunas`, `cab_row`, `coluna`), `frequencia.py` (`aba`) e `validacao.py` (`layout_gravavel`): **antes de apagar**, confirmar que a variável não deveria estar sendo usada (pode ser lógica esquecida). Se parecer lógica esquecida, não apagar; registrar em "Achados".
+- **Aceite:** comando acima sem erros; testes verdes.
+
+### T1.4 — Localizar o LibreOffice no Windows
+- **Problema:** `conversao.executavel_libreoffice()` usa só `shutil.which`. No Windows o instalador padrão **não** coloca o `soffice.exe` no PATH, então a conversão de modelo `.xlsb` falha mesmo com LibreOffice instalado.
+- **Fazer:** depois do `which`, procurar em `%ProgramFiles%\LibreOffice\program\soffice.exe` e `%ProgramFiles(x86)%\LibreOffice\program\soffice.exe`.
+- **Também:** passar um perfil temporário isolado no comando (`-env:UserInstallation=file:///<dir_temp>/lo_profile`, usando `Path(...).as_uri()`), porque com o LibreOffice já aberto pelo usuário o `--convert-to` costuma terminar sem gerar o arquivo.
+- **Aceite:** teste novo em `tests/test_conversao.py` com `shutil.which` mockado retornando `None` e `Path.is_file` mockado para o caminho do Program Files → função retorna esse caminho. Teste checando que o comando montado contém `-env:UserInstallation=`.
+
+### T1.5 — Caminho do Excel COM inacessível
+- **Problema:** em `converter_xlsb_para_xlsx`, o Excel COM só é tentado **depois** de exigir LibreOffice; sem LibreOffice, levanta erro mesmo com Excel instalado. Além disso `pywin32` não está no `requirements.txt` nem no `.spec`, então no `.exe` esse caminho nunca funciona.
+- **Decisão do Samuel antes de executar** (perguntar se não estiver marcada):
+  - [ ] **A — Ativar o Excel COM** (recomendado: em máquina corporativa costuma haver Excel e não LibreOffice): (a) tentar Excel COM antes de exigir LibreOffice; só levantar "LibreOffice não está instalado" se nenhum dos dois estiver disponível; (b) adicionar `pywin32>=306; sys_platform == "win32"` ao `requirements.txt`; (c) no `.spec`, adicionar `win32com`, `win32com.client`, `pythoncom`, `pywintypes` em `hiddenimports`; (d) atualizar README ("Excel ou LibreOffice").
+  - [ ] **B — Remover o Excel COM** (o antigo documento de contexto dizia que o projeto não depende de COM/pywin32): apagar `excel_com_disponivel` e `_converter_com_excel` e ajustar `conversao_xlsb_disponivel`.
+- **Aceite (A):** teste com `executavel_libreoffice` → `None` e `_converter_com_excel` mockado → `True`: a função devolve o `.xlsx` esperado sem erro. **Aceite (B):** `grep -n win32 conversao.py` vazio; testes verdes.
+
+### T1.6 — README × regra FortBrasil
+- **Problema:** README diz que cancelamentos nunca são gravados; o código grava cancelamento para FortBrasil (`processamento.py` ~233, `frequencia.py` ~171).
+- **Fazer:** acrescentar no README, em "Regras que você deve conhecer": "Exceção: para **FortBrasil**, registros de cancelamento são gravados normalmente." Não mudar o código.
+- **Aceite:** README atualizado.
+
+### Versão da Fase 1
+- Há correções de bug visíveis (T1.4, T1.5) → **1.0.6**.
+- Se na T1.5 foi escolhida a opção **A** (conversão pelo Excel passa a funcionar = função nova) → **1.1.0**.
+- Também incluir os próprios `CLAUDE.md` e `PLANO_CLAUDE_CODE.md` no primeiro commit da fase (`Docs: contexto para agentes`).
+
+---
+
+## Fase 2 — Testes onde o risco é maior
+
+Não refatorar nada nesta fase; só testes. Use planilhas sintéticas geradas com `openpyxl` dentro de `tempfile.TemporaryDirectory()` (padrão de `tests/test_gravacao.py` e `tests/test_lebes_pet.py`).
+
+### T2.1 — `relatorio_resumido.py` (hoje 0% coberto)
+- Criar `tests/test_relatorio_resumido.py` cobrindo: `validar_arquivos_resumido` (arquivo ok; aba faltando; cabeçalho faltando), classificação de destino por aliases (`ATENDIMENTO`, `CONTATO ATIVO`, `AGENDAMENTO`, `TELESSAÚDE` e fallback por tipo), e um `gravar_relatorio_resumido` ponta a ponta verificando valores gravados e que a entrada não mudou (hash antes/depois).
+- **Aceite:** cobertura do módulo ≥ 60% (`coverage run -m unittest discover -s tests && coverage report`).
+
+### T2.2 — `relatorio_lebes_pet.py` (~14%)
+- Cobrir `_ler_fonte` (Dt Pagto inválida, CPF float → texto), bloqueio de duplicidade quando a competência já tem registros, aviso em B3 só quando a célula está livre, e gravação combinada mensal + Pet num único arquivo.
+- **Aceite:** cobertura ≥ 60%.
+
+### T2.3 — `bases_adicionais.py` (~30%)
+- Cobrir `_reclamacoes` (coluna opcional ausente → aviso), `_telefonia` e `aplicar_bases_adicionais` (célula inexistente criada na ordem certa da linha e da coluna).
+- **Aceite:** cobertura ≥ 55%.
+
+### T2.4 — Coverage no CI
+- Adicionar `coverage` como dependência de desenvolvimento (`requirements-dev.txt` com `coverage` e `ruff`), rodar a suíte via `coverage run` no workflow e publicar `coverage report` no log. Sem limite mínimo por enquanto.
+
+### Versão da Fase 2
+- Só testes e CI → **não muda a versão**. Exceção: se algum teste novo revelar um bug e você o corrigir, vale CORREÇÃO (+0.0.1). Nesse caso, registre o bug em "Achados" e faça a correção num commit próprio.
+
+---
+
+## Fase 3 — Desempenho e manutenção
+
+### T3.1 — Reparse do XML por célula em `aplicar_bases_adicionais`
+- **Problema:** em `bases_adicionais.py` (~linhas 882–925), para **cada** célula atualizada o XML inteiro da aba é parseado e reserializado. Com muitos indicadores numa aba grande, o custo cresce muito (nº de células × tamanho da aba).
+- **Fazer:** agrupar `updates_todas` por aba; parsear cada aba uma vez, aplicar todas as células e serializar uma vez. Avaliar reutilizar `gravacao._aplicar_updates_xml`, que já faz algo parecido. Fazer só depois de T2.3.
+- **Aceite:** testes de T2.3 continuam verdes; o arquivo gerado é idêntico (comparar o XML das abas) ao da versão anterior para o mesmo cenário sintético.
+
+### T3.2 — Helpers duplicados
+- `_q` existe em 4 módulos; `_caminho_relacionado` em 2; `_parse_data` em 2; `_data_excel` em 2. Criar `ooxml.py` (namespaces, `_q`, `xml_ler`, `xml_serializar`, `caminho_relacionado`) e `datas.py`. Mover sem mudar comportamento. Se as duas versões de `_parse_data`/`_data_excel` forem diferentes, **não unificar**: registrar a diferença em "Achados".
+- **Aceite:** testes verdes; `grep -n "^def _q(" *.py` retorna só `ooxml.py`.
+
+### T3.3 — Hash repetido das entradas
+- `entradas_inalteradas` recalcula SHA-256 dos dois arquivos várias vezes por gravação (≈4×). Para bases grandes isso pesa. Manter a checagem final antes do `os.replace`; nas checagens intermediárias, comparar primeiro `(st_size, st_mtime_ns)` e só calcular hash se mudarem.
+- **Aceite:** teste que altera o arquivo durante a simulação continua detectando a mudança.
+
+### T3.4 — Regras por cliente centralizadas (opcional, maior)
+- Criar `regras_clientes.py` com as particularidades hoje espalhadas (FortBrasil cancelamento, tokens de bloco NPS em `bases_nps._token_bloco`, TopMed Check-Up Mulher, Cardif BRB/NEON/MAGALU, MIMO). Os módulos consultam essa tabela. Fazer **um cliente por commit**.
+
+### T3.5 — Dividir `interface.py` (2.378 linhas) (opcional, maior)
+- Separar por tela: `ui/mensal.py`, `ui/resumido.py`, `ui/pet.py`, `ui/componentes.py` (Abas, AreaRolavel, estilos). `App._executar` fica num lugar comum. Sem mudar comportamento. O Samuel precisa testar o `.exe` gerado pelo CI do PR antes do merge: avise isso na descrição do PR.
+
+### Versão da Fase 3
+- T3.1 e T3.3 deixam a gravação mais rápida (efeito visível) → **CORREÇÃO** (+0.0.1).
+- T3.2, T3.4 e T3.5 sozinhas não mudam a versão.
+
+---
+
+## Fase 4 — Build e CI
+
+### T4.1 — Lint no CI
+- `pyproject.toml` com `[tool.ruff]` (`target-version = "py312"`, `exclude = ["venv"]`, `select = ["F", "E9", "B"]`, ignorar `B023` e `B905` por enquanto). Passo `ruff check .` no workflow antes dos testes.
+
+### T4.2 — Permissões do workflow
+- Hoje `permissions: contents: write` vale para todo evento, inclusive PR. Deixar `contents: read` no nível do workflow e `contents: write` só no passo/job de release em tag.
+
+### T4.3 — UPX desligado
+- No `.spec`, `upx=False`. Executáveis comprimidos com UPX disparam mais falso positivo de antivírus em máquinas corporativas.
+
+### T4.4 — Recurso não usado
+- `LojasLebes-Pet.png` está no `datas` do `.spec`, mas nenhum código o carrega. Confirmar com `grep -rn LojasLebes --include=*.py .`; se continuar sem uso, remover do `.spec`.
+
+### Versão da Fase 4
+- Mudanças de build e CI → **não muda a versão**. Mas T4.3 e T4.4 mudam o `.exe`: peça ao Samuel para abrir o executável do CI do PR antes do merge.
+
+### T4.2 — atenção
+- Mexe nas permissões do próprio workflow de release. Depois do merge, a primeira tag é o teste real: avise o Samuel para conferir se o release foi criado.
+
+---
+
+## Achados
+(Claude Code: registre aqui o que encontrar fora do escopo.)
