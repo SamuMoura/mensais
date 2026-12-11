@@ -258,7 +258,6 @@ def _destino_origem(registro: Mapping[str, object]) -> str | None:
         "teleconsulta": "TELESSAÚDE",
         "teleconsultas": "TELESSAÚDE",
         "telessaude": "TELESSAÚDE",
-        "telessaude": "TELESSAÚDE",
     }
     if valor in aliases:
         return aliases[valor]
