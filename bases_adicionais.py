@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from itertools import islice
 from pathlib import Path
@@ -381,7 +380,6 @@ def _resumo_reclamacoes(relatorio, registros, periodo):
     """Monta alterações mensais usando exatamente as reclamações importadas."""
     if periodo is None:
         return [], []
-    abas_colunas = None
     wb = abrir_excel(relatorio)
     try:
         nome = next((s for s in wb.sheet_names if normalizar(s) == "reclamacoes"), None)
@@ -544,12 +542,11 @@ def _mensais_telefone_aba(relatorio, alvo, selecao, mes_nome, linhas_por_agente)
             r0, _titulo, coluna_rotulo = alvo_candidatos[0]
             proximo_bloco = min((r for r, _titulo, _col in candidatos if r > r0),
                                 default=len(matriz))
-            cab_row = None
             month_col = None
             for prev in range(r0 - 1, max(-1, r0 - 5), -1):
                 for c, v in enumerate(matriz[prev]):
                     if normalizar(v) == normalizar(mes_nome):
-                        cab_row, month_col = prev, c + 1
+                        month_col = c + 1
                         break
                 if month_col:
                     break
@@ -859,7 +856,6 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
     from gravacao import (_mapear_abas, _preparar_estilos_data, _atualizar_planilha,
                           _xml_ler, _xml_serializar, _atualizar_celula,
                           _desanexar_querytables)
-    from copy import deepcopy
     substituicoes = {}
     removidas = set()
     with ZipFile(caminho_saida, "r") as zin:
@@ -895,8 +891,7 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
             root = _xml_ler(xml)
             cell = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
             if cell is None:
-                letra, numero = coordinate_from_string(coord)
-                coluna = column_index_from_string(letra)
+                _letra, numero = coordinate_from_string(coord)
                 sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
                 row = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
                             if r.get("r") == str(numero)), None)

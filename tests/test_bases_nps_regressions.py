@@ -7,7 +7,6 @@ import unittest
 from openpyxl import Workbook
 
 from bases_nps import (
-    FormulaPlanejada,
     _cabecalho_destino,
     _linhas_existentes,
     _localizar_resumo,

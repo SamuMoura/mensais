@@ -1,6 +1,6 @@
 # Automação do Relatório de Qualidade
 
-**Versão v1.0.5**
+**Versão v1.0.8**
 
 Aplicativo para Windows que importa os registros da base **ACIONAMENTOS** para o relatório de qualidade de um cliente, sempre em uma **nova cópia `.xlsx`**. Os arquivos originais nunca são alterados.
 
@@ -45,6 +45,7 @@ Pontos de atenção:
 
 - Escolher **cliente** (e **grupo**, quando houver) é obrigatório, para que dados de clientes diferentes não se misturem.
 - Registros de **cancelamento** não são gravados: aparecem como **pendências** para tratamento manual.
+  Exceção: para **FortBrasil**, registros de cancelamento são gravados normalmente.
 - **Contatos Ativos** recebem apenas registros cujo tipo de solicitação é exatamente *Contato Ativo*.
 - Em **TopMed**, os planos *Combo Check-Up Mulher* (Familiar e Individual) entram no recorte Check-Up Mulher, com ou sem o sufixo `- CHECK-UP`.
 - Em **TELESSAÚDE**, é usada somente a coluna **Data**.
@@ -58,4 +59,4 @@ Pontos de atenção:
 
 ## Suporte
 
-Em caso de dúvida ou erro, informe a versão do aplicativo (v1.0.5), o cliente selecionado e a mensagem exibida no painel de resultado. Não envie nomes, CPFs ou protocolos reais.
+Em caso de dúvida ou erro, informe a versão do aplicativo (v1.0.8), o cliente selecionado e a mensagem exibida no painel de resultado. Não envie nomes, CPFs ou protocolos reais.

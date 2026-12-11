@@ -489,7 +489,6 @@ def validar_relatorio_leitura(caminho, v: Validacao):
         v.gravacao_suportada = False
         return
 
-    layout_gravavel = False
     try:
         titulos = list(workbook.sheet_names)
         for chave, (nome_aba, colunas_esperadas) in m.DESTINOS.items():
@@ -511,12 +510,10 @@ def validar_relatorio_leitura(caminho, v: Validacao):
                 aliases = " / ".join(m.ALIAS_ABA_DESTINO[chave])
                 v.erros.append(f"Relatório: nenhuma aba correspondente a '{nome_aba}' foi encontrada "
                                f"(aceitos: {aliases}).")
-                layout_gravavel = False
                 continue
             if len(correspondencias) > 1:
                 v.erros.append(f"Relatório: mais de uma aba corresponde ao destino '{nome_aba}': "
                                f"{', '.join(correspondencias)}.")
-                layout_gravavel = False
                 continue
 
             titulo = correspondencias[0]
@@ -525,7 +522,6 @@ def validar_relatorio_leitura(caminho, v: Validacao):
             if linha is None:
                 v.erros.append(f"Relatório, aba '{titulo}': não foi possível identificar o cabeçalho; "
                                f"campos mínimos ausentes: {', '.join(faltantes)}.")
-                layout_gravavel = False
                 continue
 
             # XLSB/XLSM permanecem somente para leitura e simulação. Não há
@@ -540,7 +536,6 @@ def validar_relatorio_leitura(caminho, v: Validacao):
             )
     except Exception as exc:
         v.erros.append(f"Relatório de Qualidade: falha ao ler as abas ({type(exc).__name__}: {exc}).")
-        layout_gravavel = False
     finally:
         workbook.close()
 

@@ -258,7 +258,6 @@ def _destino_origem(registro: Mapping[str, object]) -> str | None:
         "teleconsulta": "TELESSAÚDE",
         "teleconsultas": "TELESSAÚDE",
         "telessaude": "TELESSAÚDE",
-        "telessaude": "TELESSAÚDE",
     }
     if valor in aliases:
         return aliases[valor]
@@ -677,7 +676,7 @@ def gravar_relatorio_resumido(caminho_base, caminho_modelo, caminho_saida, clien
 
 __all__ = [
     "ATENDIMENTO_COLUNAS", "CONTATO_ATIVO_COLUNAS", "AGENDAMENTO_COLUNAS",
-    "TELESSAÚDE_COLUNAS", "DESTINOS", "CAMPOS_ORIGEM", "construir_mapa_colunas",
+    "TELESSAUDE_COLUNAS", "DESTINOS", "CAMPOS_ORIGEM", "construir_mapa_colunas",
     "validar_mapa", "extrair_clientes", "filtrar_por_clientes",
     "ResultadoResumido", "OcorrenciaResumido",
     "classificar_registro", "simular_registros", "validar_competencia",

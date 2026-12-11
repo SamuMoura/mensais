@@ -1,9 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 
 from bases_adicionais import _cliente_ok, _mensais_telefone_aba
 from filtro import criar_selecao
