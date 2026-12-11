@@ -45,6 +45,7 @@ Pontos de atenção:
 
 - Escolher **cliente** (e **grupo**, quando houver) é obrigatório, para que dados de clientes diferentes não se misturem.
 - Registros de **cancelamento** não são gravados: aparecem como **pendências** para tratamento manual.
+  Exceção: para **FortBrasil**, registros de cancelamento são gravados normalmente.
 - **Contatos Ativos** recebem apenas registros cujo tipo de solicitação é exatamente *Contato Ativo*.
 - Em **TopMed**, os planos *Combo Check-Up Mulher* (Familiar e Individual) entram no recorte Check-Up Mulher, com ou sem o sufixo `- CHECK-UP`.
 - Em **TELESSAÚDE**, é usada somente a coluna **Data**.
