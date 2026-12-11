@@ -135,3 +135,7 @@ Não refatorar nada nesta fase; só testes. Use planilhas sintéticas geradas co
 
 ## Achados
 (Claude Code: registre aqui o que encontrar fora do escopo.)
+
+- **T1.3 — `bases_nps.simular_nps`, `linhas_nao_mes`:** a lista é calculada desde o commit que criou o NPS e nunca foi usada. O cálculo de `ultima_linha_prevista` supõe que as linhas da competência estão no fim do detalhe; se estiverem no meio, `linhas_nao_mes` talvez devesse entrar na conta. Não apagado (marcado com `# noqa: F841`); confirmar a regra com o Samuel.
+- **T1.3 — `validacao.validar_relatorio_leitura`:** o comentário "Não há conversão automática de um modelo binário durante a gravação" contradiz o aviso logo abaixo (o `.xlsb` é convertido numa cópia temporária). As atribuições `layout_gravavel = False` removidas ali eram sempre acompanhadas de `v.erros`, que já bloqueiam a gravação.
+- **T1.3 — `frequencia._categoria`, `aba`:** sobra do fallback `if aba == "acionamentos"`, substituído de propósito em 87b1350 pelo prefixo de fallback sem regra. Removida.

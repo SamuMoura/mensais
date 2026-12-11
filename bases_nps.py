@@ -6,7 +6,6 @@ segurança, no bloco mensal específico; Geral/RMS Geral nunca é alterado.
 """
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import math
@@ -24,7 +23,7 @@ import mapeamento as m
 from aliases_clientes import cliente_canonico
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import normalizar
-from validacao import DestinoInfo, ErroValidacao, _assinatura_arquivo, _tabelas_por_aba_xlsx
+from validacao import DestinoInfo, ErroValidacao, _tabelas_por_aba_xlsx
 
 
 _NPS_ALIASES = {
@@ -766,7 +765,6 @@ def _localizar_resumo(relatorio, selecao, periodo, metricas, destino, ultima_lin
     avisos, updates, conflitos = [], [], []
     if not bloco:
         return updates, ["NPS/CSAT: nenhum bloco específico foi aprovado para atualização."], conflitos
-    tag = _token_bloco(selecao)
     wb = abrir_excel(relatorio)
     try:
         aba = bloco["aba"]
@@ -1059,7 +1057,9 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         "csat_atendimento_validas": len(csat_a),
         "csat_credenciado_validas": len(csat_c),
     }
-    linhas_nao_mes = [n for n in linhas_detalhe if n not in linhas_mes]
+    # Calculada mas ainda não usada; ver "Achados" em PLANO_CLAUDE_CODE.md
+    # antes de remover (pode faltar no cálculo de ultima_linha_prevista).
+    linhas_nao_mes = [n for n in linhas_detalhe if n not in linhas_mes]  # noqa: F841
     if len(resultado.registros) > len(linhas_mes):
         resultado.ultima_linha_prevista = max(
             [destino.linha_cabecalho, *linhas_detalhe]
@@ -1254,7 +1254,6 @@ def escrever_nps_xml(zipfile, abas, epoch, resolver_estilo_data, nps_resultado, 
                     row = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
                     sheet.append(row)
                     rows_resumo[numero] = row
-                col_num = column_index_from_string(letras)
                 cell = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
                 modelo_celula = next((c for c in row.findall(_q(_NS_MAIN, "c"))
                                       if c.get("s")), None)

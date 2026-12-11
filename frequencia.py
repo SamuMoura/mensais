@@ -163,7 +163,6 @@ def _categoria(linha):
     campos = linha.campos or {}
     motivo = normalizar(campos.get("motivo"))
     especialidade = _especialidade_frequencia(campos.get("especialidade"))
-    aba = normalizar(linha.aba_origem)
 
     if motivo == "chat sem interacao":
         return None
@@ -412,7 +411,7 @@ def _localizar_estrutura(raiz, compartilhadas, secao=None):
         if numero != cabecalho:
             continue
         for col, texto in valores.items():
-            if normalizar(texto) in {"solicitacao", "solicitacao"}:
+            if normalizar(texto) in {"solicitacao"}:
                 linha_rotulo = col
                 break
     if linha_rotulo is None:
