@@ -22,3 +22,8 @@ dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Cobertura de testes
+.coverage
+.coverage.*
+htmlcov/
