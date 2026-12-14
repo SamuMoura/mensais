@@ -37,7 +37,9 @@ from typing import Iterable, Mapping, Sequence
 
 import pandas as pd
 from openpyxl import load_workbook
+from openpyxl.styles.numbers import is_datetime
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.datetime import from_excel
 
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import normalizar, vazio
@@ -74,6 +76,21 @@ DESTINOS = {
     "AGENDAMENTO": AGENDAMENTO_COLUNAS,
     "TELESSAÚDE": TELESSAUDE_COLUNAS,
 }
+
+
+# Colunas sempre gravadas como data, qualquer que seja a formatação do modelo.
+COLUNAS_DATA = frozenset(normalizar(nome) for nome in (
+    "Data", "Data Criação", "Data Finalização", "Data Envio Ao Cliente",
+    "Data - (Confirmada)", "Data Adesão",
+))
+FORMATO_DATA = "dd/mm/yyyy"
+_FORMATOS_TEXTO_DATA = tuple(
+    data + hora
+    for data in ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y")
+    for hora in ("", " %H:%M", " %H:%M:%S", "T%H:%M:%S", " %H:%M:%S.%f")
+)
+# Seriais do Excel entre 2000 e 2099; fora disso o número não é tratado como data.
+_SERIAL_MINIMO, _SERIAL_MAXIMO = 36526, 73051
 
 
 # ---------------------------------------------------------------------------
@@ -340,14 +357,30 @@ def simular_registros(registros: Iterable[Mapping[str, object]]) -> ResultadoRes
     return resultado
 
 
-def _competencia_data(valor):
+def _para_data(valor):
+    """Converte data, texto de data ou serial do Excel; None se não for data."""
     if isinstance(valor, (datetime, date)):
-        return valor.year, valor.month
-    if isinstance(valor, str) and valor.strip():
-        data = pd.to_datetime(valor, dayfirst=True, errors="coerce")
-        if not pd.isna(data):
-            return data.year, data.month
+        return valor
+    if isinstance(valor, str):
+        texto = " ".join(valor.split())
+        for formato in _FORMATOS_TEXTO_DATA:
+            try:
+                return datetime.strptime(texto, formato)
+            except ValueError:
+                continue
+        try:
+            valor = float(texto)
+        except ValueError:
+            return None
+    if (isinstance(valor, (int, float)) and not isinstance(valor, bool)
+            and _SERIAL_MINIMO <= valor < _SERIAL_MAXIMO):
+        return from_excel(valor)
     return None
+
+
+def _competencia_data(valor):
+    data = _para_data(valor)
+    return (data.year, data.month) if data is not None else None
 
 
 def validar_competencia(registros: Iterable[Mapping[str, object]]) -> list[str]:
@@ -635,9 +668,15 @@ def gravar_relatorio_resumido(caminho_base, caminho_modelo, caminho_saida, clien
                 valores = {normalizar(chave): valor for chave, valor in registro.items()}
                 for coluna, cabecalho in enumerate(cabecalhos, 1):
                     celula = ws.cell(linha, coluna)
-                    celula.value = valores.get(normalizar(cabecalho))
+                    valor = valores.get(normalizar(cabecalho))
+                    data = (_para_data(valor)
+                            if normalizar(cabecalho) in COLUNAS_DATA else None)
+                    celula.value = valor if data is None else data
                     if estilos_dados:
                         celula._style = copy(estilos_dados[coluna - 1])
+                    if data is not None and is_datetime(celula.number_format) not in {
+                            "date", "datetime"}:
+                        celula.number_format = FORMATO_DATA
                 if altura_dados is not None:
                     ws.row_dimensions[linha].height = altura_dados
                 linha += 1

@@ -203,6 +203,55 @@ class TestTelefonia(_Base):
         self.assertEqual((valores, updates), ({}, []))
         self.assertIn("não há chamadas elegíveis", avisos[0])
 
+    def _simular_clientes(self, clientes, selecao=SELECAO, meses=None):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(("Data", "Cliente", "Agente", "Status", "Fila", "Conversação"))
+        for i, cliente in enumerate(clientes):
+            ws.append((datetime(2026, meses[i] if meses else 10, 1), cliente, "Agente 1",
+                       "Atendida", "00:00:10", "00:02:00"))
+        wb.save(self.tel)
+        wb.close()
+        return ba._telefonia(self.tel, self.rel, selecao)
+
+    def test_filtra_chamadas_de_outros_clientes(self):
+        # A chamada do outro cliente, de outro mês, também não bloqueia a base.
+        valores, updates, avisos = self._simular_clientes(
+            ["Cliente A", " CLIENTE  A ", "CLIENTE B", None], meses=[10, 10, 11, 10])
+        self.assertEqual(valores["ATENDIMENTO"]["recebidas"], 2)
+        self.assertIn(("Indicadores Mensais", "K3", 2), [tuple(u) for u in updates])
+        self.assertIn("1 chamada(s) de outro(s) cliente(s)", avisos[0])
+        self.assertIn("CLIENTE B", avisos[0])
+        self.assertIn("1 chamada(s) sem Cliente", avisos[1])
+
+    def test_base_so_de_outro_cliente_nao_atualiza_indicadores(self):
+        valores, updates, avisos = self._simular_clientes(["CLIENTE B", None])
+        self.assertEqual((valores, updates), ({}, []))
+        self.assertIn("nenhuma chamada é do cliente", avisos[0])
+
+    def test_chamadas_sem_cliente_entram_quando_nao_ha_outro_cliente(self):
+        for clientes in (["CLIENTE A", None], [None, None]):
+            valores, _updates, avisos = self._simular_clientes(clientes)
+            self.assertEqual(valores["ATENDIMENTO"]["recebidas"], 2)
+            self.assertFalse(any("Cliente" in aviso for aviso in avisos), avisos)
+
+    def test_nomes_aceitos_do_cliente_na_telefonia(self):
+        casos = (
+            ("MOK", "", "MOK DO BRASIL LTDA", True),
+            ("CARDIF", "NEON", "CARDIF SEGUROS", True),
+            ("CARDIF", "NEON", "Cardif - Fatura Protegida Neon", True),
+            ("CARDIF", "BRB", "Cardif - Fatura Protegida Neon", False),
+            ("E+SAUDE", "77MED", "E+ Saúde", True),
+            ("E+SAUDE", "77MED", "77MED", True),
+            ("E+SAUDE", "BENEMED", "Benemed", True),
+            ("E+SAUDE", "77MED", "Benemed", False),
+            ("E+SAUDE", "77MED", "CARDIF", False),
+        )
+        for cliente, grupo, nome, esperado in casos:
+            with self.subTest(cliente=cliente, grupo=grupo, nome=nome):
+                self.assertEqual(
+                    ba._cliente_telefonia_ok(criar_selecao(cliente, grupo), nome), esperado)
+
     def test_conversao_de_duracoes_e_abandono(self):
         self.assertEqual(ba._segundos("01:02:03"), 3723)
         self.assertEqual(ba._segundos("02:30"), 150)

@@ -21,8 +21,9 @@ from openpyxl.utils.cell import range_boundaries
 
 import filtro
 import mapeamento as m
+from aliases_clientes import cliente_canonico
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
-from texto import limpar, normalizar
+from texto import compactar, limpar, normalizar
 from validacao import (DestinoInfo, ErroValidacao, _assinatura_arquivo,
                        _tabelas_por_aba_xlsx)
 
@@ -251,6 +252,57 @@ def _cliente_ok(selecao, cliente, plano=None):
             return True
         return filtro.grupo_do_contrato(cliente_grupos, normalizar(plano)) == selecao.grupo
     return True
+
+
+def _cliente_telefonia_ok(selecao, valor):
+    """A coluna Cliente da Telefonia identifica o cliente (e grupo) selecionado?"""
+    nome = normalizar(valor)
+    cliente = cliente_canonico(selecao.cliente) or selecao.cliente
+    canonico = cliente_canonico(nome)
+    if canonico is not None:
+        return canonico == cliente
+    # A base pode trazer o nome do grupo de contratos no lugar do cliente.
+    grupo = filtro.grupo_do_contrato(cliente, nome)
+    if grupo:
+        return grupo == selecao.grupo
+    return nome == selecao.cliente or (cliente == "cardif" and "cardif" in nome)
+
+
+def _filtrar_cliente_telefonia(linhas, coluna, selecao):
+    """Mantém só as chamadas do cliente selecionado; devolve (linhas, avisos).
+
+    Sem nenhum cliente preenchido não há o que filtrar. Chamadas sem cliente só
+    são aceitas quando todas as identificadas são do cliente selecionado.
+    """
+    def cliente_da(row):
+        return row[coluna] if coluna < len(row) else None
+
+    aceitos = {}
+    outros = {}
+    for row in linhas:
+        nome = normalizar(cliente_da(row))
+        if not nome or nome in aceitos or nome in outros:
+            continue
+        destino = aceitos if _cliente_telefonia_ok(selecao, nome) else outros
+        destino[nome] = compactar(cliente_da(row))
+    if not outros:
+        return linhas, []
+
+    nomes = ", ".join(list(outros.values())[:5]) + (" e outros" if len(outros) > 5 else "")
+    if not aceitos:
+        return [], [
+            f"TELEFONIA: nenhuma chamada é do cliente '{selecao.descricao}'; os indicadores "
+            f"não foram atualizados. Cliente(s) na base: {nomes}. Confira se o arquivo está "
+            "correto. Se for o mesmo cliente com outro nome, ajuste a coluna Cliente numa "
+            "cópia da base."]
+    mantidas = [row for row in linhas if normalizar(cliente_da(row)) in aceitos]
+    sem_cliente = sum(1 for row in linhas if not normalizar(cliente_da(row)))
+    avisos = [f"TELEFONIA: {len(linhas) - len(mantidas) - sem_cliente} chamada(s) de outro(s) "
+              f"cliente(s) ficaram fora dos indicadores ({nomes})."]
+    if sem_cliente:
+        avisos.append(f"TELEFONIA: {sem_cliente} chamada(s) sem Cliente preenchido ficaram fora "
+                      "dos indicadores, porque a base contém mais de um cliente.")
+    return mantidas, avisos
 
 
 def _destino_reclamacoes(relatorio):
@@ -678,17 +730,25 @@ def _telefonia(caminho, relatorio, selecao):
                     pontuacoes[coluna] = pontuacoes.get(coluna, 0) + 1
         if pontuacoes:
             idx["agente"] = max(pontuacoes, key=pontuacoes.get)
+    elegiveis = []
+    for row in islice(linhas_dataframe(linhas), linha_cab, None):
+        data = _parse_data(row[idx["data"]] if idx["data"] < len(row) else None)
+        status = normalizar(row[idx["status"]] if idx["status"] < len(row) else "")
+        if data is not None and status and status != "nao tabulado":
+            elegiveis.append(row)
+    avisos_cliente = []
+    if "cliente" in idx:
+        elegiveis, avisos_cliente = _filtrar_cliente_telefonia(
+            elegiveis, idx["cliente"], selecao)
+        if not elegiveis and avisos_cliente:
+            return {}, [], avisos_cliente
     grupos = {}
     periodos = set()
     duracoes_ausentes = {"fila": 0, "conversacao": 0, "limiar": 0}
     agente_sem_grupo = 0
-    for row in islice(linhas_dataframe(linhas), linha_cab, None):
-        data = _parse_data(row[idx["data"]] if idx["data"] < len(row) else None)
-        if data is None:
-            continue
-        status = normalizar(row[idx["status"]] if idx["status"] < len(row) else "")
-        if not status or status == "nao tabulado":
-            continue
+    for row in elegiveis:
+        data = _parse_data(row[idx["data"]])
+        status = normalizar(row[idx["status"]])
         periodos.add((data.year, data.month))
         agente = str(row[idx["agente"]] if idx["agente"] < len(row) else "")
         if selecao.cliente.replace(" ", "") == "e+saude" and selecao.grupo == "77MED":
@@ -755,8 +815,10 @@ def _telefonia(caminho, relatorio, selecao):
                            else None)
         linhas_por_agente[grupo] = rec_out
     if not grupos:
-        return {}, [], ["TELEFONIA: nenhum registro correspondeu ao cliente/grupo e mês selecionados."]
+        return {}, [], avisos_cliente + [
+            "TELEFONIA: nenhum registro correspondeu ao cliente/grupo e mês selecionados."]
     updates, avisos = _mensais_telefone(relatorio, selecao, mes_nome, linhas_por_agente)
+    avisos = avisos_cliente + list(avisos)
     if any(duracoes_ausentes.values()):
         avisos.append(
             "TELEFONIA: chamadas mantidas nas contagens; durações ausentes foram excluídas "
