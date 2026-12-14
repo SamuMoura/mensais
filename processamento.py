@@ -130,6 +130,17 @@ def converter_dias_uteis(valor):
     return valor, f"Prazo de resposta '{texto}' não reconhecido; mantido como veio."
 
 
+def _valores_para_modelo(registro, destino):
+    """Aplica o valor PNE nas colunas normais quando o modelo não tem a coluna PNE."""
+    campos_modelo = {m.campo_gravacao("AGENDAMENTO", nome)
+                     for nome in (destino.colunas if destino else ())}
+    ajustado = dict(registro)
+    for normal, pne in m.PARES_VALOR_PNE.items():
+        if pne not in campos_modelo:
+            ajustado[normal] = m.valor_com_pne(registro.get(normal), registro.get(pne))
+    return ajustado
+
+
 def _montar_linha(mapa, registro, comentario, destino_cols, aba, num, avisos):
     valores = []
     campos_por_coluna = dict(mapa)
@@ -268,7 +279,8 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
         else:
             if m.chave_aba_origem(aba) == "agendamentos":
                 res.agendamentos.append(_montar_linha(
-                    m.MAPA_AGENDAMENTO, reg, None,
+                    m.MAPA_AGENDAMENTO,
+                    _valores_para_modelo(reg, validacao.destinos.get("AGENDAMENTO")), None,
                     m.COLUNAS_AGENDAMENTO, aba, num, res.avisos))
             if decisao.destino == regras.ATENDIMENTOS:
                 res.atendimentos.append(_montar_linha(

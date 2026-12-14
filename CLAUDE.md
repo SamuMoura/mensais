@@ -4,7 +4,7 @@ Contexto para agentes que trabalham neste repositório. O `README.md` é para o 
 
 ## O que é
 
-App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.0.10).
+App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.0.11).
 
 ## Invariantes — nunca quebrar
 
@@ -61,6 +61,7 @@ Build: `.github/workflows/build-windows.yml` (Windows, Python 3.12, PyInstaller 
 - Telessaúde: só a coluna `Data`. Grafia canônica do motivo: `CONSULTA TELESAÚDE` (um "s"); grafias parecidas viram pendência. Especialidade `Triagem` → Atendimentos; demais → Consultas Online.
 - Contatos Ativos: só quando `Tipo Solicitação` normalizado é exatamente `contato ativo`.
 - Comentários = Especialidade (motivos com especialidade) ou Submotivo (demais).
+- Valores PNE (Agendamento, mensal e Resumido): a regra depende das colunas do **modelo**, por par. Com coluna PNE, 1:1; sem ela, o PNE prevalece se preenchido e zero conta como preenchido (`mapeamento.valor_com_pne`). Variações de cabeçalho: `mapeamento.normalizar_cabecalho`.
 - CPF gravado como número; data como data.
 - Regras específicas por cliente (TopMed Check-Up Mulher, Cardif BRB/NEON/MAGALU, Benemed, MOK, MIMO, FortBrasil) estão espalhadas por `frequencia.py`, `bases_nps.py`, `bases_adicionais.py`, `processamento.py`. Procure com `grep -n -i "<cliente>"` antes de mudar.
 - NPS/CSAT **Geral** é manual; o app não grava.

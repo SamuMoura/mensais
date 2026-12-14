@@ -111,6 +111,47 @@ Não refatorar nada nesta fase; só testes. Use planilhas sintéticas geradas co
 
 ---
 
+## Hotfix — Valores PNE da base de acionamentos (antes da Fase 4)
+
+Fazer depois do merge da Fase 3 e antes de começar a Fase 4. Mesmo fluxo das fases, com a branch `hotfix-valores-pne`.
+
+**Contexto:** a base de acionamentos pode trazer até quatro colunas de valor: `Valor particular`, `Valor RMS`, `Valor particular - PNE` e `Valor RMS - PNE`. Os modelos de relatório têm dois formatos:
+- **Modelo com 2 colunas** (`Valor particular`, `Valor RMS`): hoje as colunas PNE da base são ignoradas.
+- **Modelo com 4 colunas** (as quatro acima): hoje as colunas PNE do modelo ficam vazias.
+
+### TH.1 — Localizar e documentar o comportamento atual
+- **Fazer:** encontrar onde as colunas de valor da base de acionamentos são lidas e gravadas no relatório (`grep -rni "valor particular\|valor rms" --include=*.py .`). Ver também se `regras_clientes.py` (T3.4) ou algum alias trata essas colunas. Na descrição do PR, listar os módulos e relatórios envolvidos (mensal, resumido, Pet).
+- **Não mudar código nesta tarefa.** Se a lógica estiver duplicada em mais de um módulo, as tarefas TH.2 e TH.3 valem para todos os módulos.
+- **Aceite:** lista de arquivos e funções no PR.
+
+### TH.2 — Modelo com 2 colunas: considerar o valor PNE
+- **Regra**, aplicada separadamente ao par particular (`Valor particular` × `Valor particular - PNE`) e ao par RMS (`Valor RMS` × `Valor RMS - PNE`). A é a coluna normal da base e B é a coluna PNE:
+
+  | Base: normal (A) | Base: PNE (B) | Grava no modelo |
+  |---|---|---|
+  | preenchido | preenchido | **B** (o PNE prevalece; não soma) |
+  | preenchido | vazio | **A** |
+  | vazio | preenchido | **B** |
+  | vazio | vazio | vazio (igual a hoje) |
+
+- **Vazio** é `None`, `""` ou texto só com espaços. **Zero:** ver a decisão abaixo.
+- Localizar as colunas com a normalização de cabeçalho que o projeto já usa (acentos, caixa, espaços, hífen `-` ou `–`). Se a base não tiver as colunas PNE, o comportamento não muda e não há aviso.
+- **Decisão do Samuel antes de executar** (perguntar se não estiver marcada):
+  - [x] **Zero conta como preenchido** (A=100, B=0 → grava 0)
+  - [ ] **Zero conta como vazio** (A=100, B=0 → grava 100)
+- **Aceite:** testes sintéticos com as quatro linhas da tabela, para os dois pares; um teste com base sem colunas PNE (resultado igual ao de antes); um teste com cabeçalho PNE escrito com variação (`valor particular – pne`).
+
+### TH.3 — Modelo com 4 colunas: preencher as colunas PNE
+- **Problema:** o modelo tem `Valor particular - PNE` e `Valor RMS - PNE`, mas essas colunas não são preenchidas.
+- **Fazer:** mapear cada coluna da base para a coluna de mesmo nome no modelo (1:1). Neste formato **não** se aplica a regra da TH.2: `Valor particular` recebe só o `Valor particular` da base, e o PNE vai para a coluna PNE.
+- A escolha entre a TH.2 e a TH.3 depende das colunas que o **modelo** tem, não das colunas da base. Se a base não tiver as colunas PNE, as colunas PNE do modelo ficam vazias, sem erro.
+- **Aceite:** teste com modelo de 4 colunas e base de 4 colunas (as quatro colunas gravadas); teste com modelo de 4 colunas e base de 2 colunas (PNE vazio, sem erro); a entrada não muda (hash antes e depois).
+
+### Versão do hotfix
+- Correção de comportamento → **CORREÇÃO** (+0.0.1), partindo da versão em `versao.py`.
+
+---
+
 ## Fase 4 — Build e CI
 
 ### T4.1 — Lint no CI
@@ -130,6 +171,20 @@ Não refatorar nada nesta fase; só testes. Use planilhas sintéticas geradas co
 
 ### T4.2 — atenção
 - Mexe nas permissões do próprio workflow de release. Depois do merge, a primeira tag é o teste real: avise o Samuel para conferir se o release foi criado.
+
+---
+
+## Pendências para o Samuel verificar
+(Claude Code: não executar nada desta lista sem pedido do Samuel. Quando ele decidir algo, marcar a caixa e registrar a decisão aqui.)
+
+- [ ] **NPS, `linhas_nao_mes` (T1.3):** a conta de `ultima_linha_prevista` supõe que as linhas da competência ficam no fim do detalhe. Se elas puderem ficar no meio, a conta está errada. Confirmar a regra.
+- [ ] **Resumido gravando direto no arquivo final (T2.1):** `gravar_relatorio_resumido` salva sem arquivo temporário nem `os.replace`; se a verificação falhar, um arquivo inválido fica no disco. Decidir se isso vira uma correção.
+- [ ] **Telefonia, filtro por plano/contrato (T2.3):** o `grupo` só filtra para 77MED/UBS por Agente. Confirmar se outros clientes deveriam filtrar por plano.
+- [ ] **Comentário contraditório em `validacao.validar_relatorio_leitura` (T1.3):** o comentário diz que não há conversão de modelo binário, mas o `.xlsb` é convertido numa cópia temporária. Só ajustar o texto.
+- [ ] **Achados novos da Fase 3:** conferir se a T3.2 registrou diferenças entre as versões de `_parse_data`/`_data_excel`.
+- [ ] **Testar o `.exe` do CI antes dos merges:** T3.5 (interface dividida), T4.3 (UPX) e T4.4 (recurso removido).
+- [ ] **Primeira tag depois da T4.2:** conferir se o release foi criado.
+- [x] **Hotfix PNE:** marcar a decisão sobre o zero na TH.2. **Decisão do Samuel (14/12/2026):** zero conta como preenchido (A=100, B=0 grava 0).
 
 ---
 
