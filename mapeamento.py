@@ -7,9 +7,10 @@ Os cabeçalhos são comparados após normalização (sem acento, sem diferença 
 maiúsculas/minúsculas, sem espaços sobrando), pois variam entre as abas de
 origem (ex.: 'Canal Contato' x 'CANAL CONTATO', 'Uf' x 'UF').
 """
+import re
 from dataclasses import dataclass
 
-from texto import normalizar
+from texto import normalizar, vazio
 
 # ----------------------------------------------------------------- destino
 ABA_ATENDIMENTOS = "Detalhes Atendimentos"
@@ -118,6 +119,35 @@ ALIAS_DESTINO = {
     "Benemed": ("Benemed", "Tipo Usuário"),
 }
 
+# Colunas de valor PNE: o separador, os parênteses e a abreviação variam entre
+# arquivos ('Valor Particular - PNE', 'Vlr Particular- (PNE)', 'Vlr Rms - (PN E)').
+CABECALHO_PARTICULAR_PNE = "valor particular - pne"
+CABECALHO_REDE_PNE = "valor rms - pne"
+_CABECALHOS_VALOR_PNE = {
+    prefixo + nome + "pne": canonico
+    for prefixo in ("valor", "vlr")
+    for nome, canonico in (
+        ("particular", CABECALHO_PARTICULAR_PNE), ("rms", CABECALHO_REDE_PNE),
+        ("redemais", CABECALHO_REDE_PNE), ("e+", CABECALHO_REDE_PNE))
+}
+# Campo do valor normal -> campo do valor PNE correspondente.
+PARES_VALOR_PNE = {
+    "valor_particular": "valor_particular_pne",
+    "valor_rede_mais": "valor_rede_mais_pne",
+}
+
+
+def normalizar_cabecalho(valor) -> str:
+    """Como texto.normalizar, mas reúne as grafias das colunas de valor PNE."""
+    nome = normalizar(valor)
+    return _CABECALHOS_VALOR_PNE.get(re.sub(r"[^a-z0-9+]", "", nome), nome)
+
+
+def valor_com_pne(normal, pne):
+    """Valor para modelos sem coluna PNE: o PNE prevalece se preenchido (zero conta)."""
+    return normal if vazio(pne) else pne
+
+
 # Campo lógico -> cabeçalhos aceitos na origem (normalizados), por prioridade.
 CAMPOS_ORIGEM = {
     "data": ["data criacao", "data", "data do atendimento"],
@@ -135,7 +165,9 @@ CAMPOS_ORIGEM = {
     "data_resposta": ["data envio ao cliente"],
     "tempo_resposta": ["sla retorno"],
     "valor_particular": ["valor particular", "valor particular - (confirmado)"],
-    "valor_rede_mais": ["valor rede mais", "valor redemais - (confirmado)"],
+    "valor_rede_mais": ["valor rede mais", "valor redemais - (confirmado)", "valor rms"],
+    "valor_particular_pne": [CABECALHO_PARTICULAR_PNE],
+    "valor_rede_mais_pne": [CABECALHO_REDE_PNE],
     "protocolo": ["protocolo"],
     "comentarios": ["comentario", "comentarios"],
     "cancelamento_motivo": ["cancelamento motivo"],
@@ -179,6 +211,7 @@ OPCIONAIS = {
                      "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
                      "prestador_pne", "cidade_estado_pne", "data_hora_pne", "data_adesao"],
     "agendamentos": ["protocolo", "status", "cancelamento_motivo", "comentarios",
+                     "valor_particular_pne", "valor_rede_mais_pne",
                      "cpf_titular", "sexo", "data_nascimento", "cod_externo",
                      "id_cliente_contrato", "id_contrato_plano", "codigo_plano",
                      "prestador_confirmado", "cidade_estado_confirmado", "data_confirmada",
@@ -296,8 +329,7 @@ _MAPA_CABECALHOS_GRAVACAO = {
         "Data - (Confirmada)": "data_confirmada",
         "Prestador - (PNE)": "prestador_pne", "Cidade Estado - (PNE)": "cidade_estado_pne",
         "Data Hora - (PNE)": "data_hora_pne",
-        "Vlr Particular - (PNE)": "campo_vazio", "Vlr Particular- (PNE)": "campo_vazio",
-        "Vlr RMS - (PNE)": "campo_vazio", "Vlr Rms - (PN E)": "campo_vazio",
+        CABECALHO_PARTICULAR_PNE: "valor_particular_pne", CABECALHO_REDE_PNE: "valor_rede_mais_pne",
         "Data Adesão": "campo_vazio", "CPF Titular": "cpf_titular", "Sexo": "sexo",
         "Data Nascimento": "data_nascimento", "Cod Externo": "cod_externo",
         "Id Cliente Contrato": "id_cliente_contrato",
@@ -376,7 +408,7 @@ MAPA_CABECALHOS_GRAVACAO = {
 
 def campo_gravacao(destino: str, cabecalho: str):
     """Resolve o cabeçalho real de destino para o campo lógico aprovado."""
-    return MAPA_CABECALHOS_GRAVACAO.get(destino, {}).get(normalizar(cabecalho))
+    return MAPA_CABECALHOS_GRAVACAO.get(destino, {}).get(normalizar_cabecalho(cabecalho))
 
 
 # ------------------------------------------------------ clientes e contratos

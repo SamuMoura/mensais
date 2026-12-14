@@ -41,6 +41,7 @@ from openpyxl.styles.numbers import is_datetime
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.datetime import from_excel
 
+import mapeamento as m
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import normalizar, vazio
 
@@ -78,6 +79,11 @@ DESTINOS = {
 }
 
 
+# Coluna de valor do modelo -> coluna PNE correspondente, que só alguns modelos têm.
+COLUNAS_VALOR_PNE = {
+    normalizar("Valor Particular - (Confirmado)"): m.CABECALHO_PARTICULAR_PNE,
+    normalizar("Valor Redemais - (Confirmado)"): m.CABECALHO_REDE_PNE,
+}
 # Colunas sempre gravadas como data, qualquer que seja a formatação do modelo.
 COLUNAS_DATA = frozenset(normalizar(nome) for nome in (
     "Data", "Data Criação", "Data Finalização", "Data Envio Ao Cliente",
@@ -127,6 +133,8 @@ CAMPOS_ORIGEM = {
     ),
     "valor_rede": ("valor redemais - (confirmado)", "valor redemais",
                    "valor rede mais", "valor rms"),
+    "valor_particular_pne": (m.CABECALHO_PARTICULAR_PNE,),
+    "valor_rede_pne": (m.CABECALHO_REDE_PNE,),
     "data_confirmada": ("data - (confirmada)", "data confirmada"),
     "cancelamento_motivo": ("cancelamento motivo", "motivo cancelamento"),
     "data_adesao": ("data adesão", "data adesao"),
@@ -145,7 +153,7 @@ ABA_STATUS_REAL = "agendamento status real"
 
 
 def _normalizar_cabecalho(valor: object) -> str:
-    return normalizar(valor).replace("_", " ")
+    return m.normalizar_cabecalho(valor).replace("_", " ")
 
 
 def construir_mapa_colunas(cabecalhos: Sequence[object]) -> dict[str, int]:
@@ -327,6 +335,8 @@ def _linha_destino(destino: str, registro: Mapping[str, object]) -> dict:
             "Cidade Estado - (Confirmado)": _texto(_valor(registro, "cidade_estado")),
             "Valor Particular - (Confirmado)": _valor(registro, "valor_particular"),
             "Valor Redemais - (Confirmado)": _valor(registro, "valor_rede"),
+            m.CABECALHO_PARTICULAR_PNE: _valor(registro, "valor_particular_pne"),
+            m.CABECALHO_REDE_PNE: _valor(registro, "valor_rede_pne"),
             "Data - (Confirmada)": _valor(registro, "data_confirmada"),
             "Cancelamento Motivo": _texto(_valor(registro, "cancelamento_motivo")),
             "Data Adesão": _valor(registro, "data_adesao"),
@@ -663,12 +673,16 @@ def gravar_relatorio_resumido(caminho_base, caminho_modelo, caminho_saida, clien
             if ws.max_row > 1:
                 ws.delete_rows(2, ws.max_row - 1)
 
+            colunas_modelo = {m.normalizar_cabecalho(valor) for valor in cabecalhos}
             linha = 2
             for registro in resultado.linhas[destino]:
                 valores = {normalizar(chave): valor for chave, valor in registro.items()}
+                for normal, pne in COLUNAS_VALOR_PNE.items():
+                    if pne not in colunas_modelo:
+                        valores[normal] = m.valor_com_pne(valores.get(normal), valores.get(pne))
                 for coluna, cabecalho in enumerate(cabecalhos, 1):
                     celula = ws.cell(linha, coluna)
-                    valor = valores.get(normalizar(cabecalho))
+                    valor = valores.get(m.normalizar_cabecalho(cabecalho))
                     data = (_para_data(valor)
                             if normalizar(cabecalho) in COLUNAS_DATA else None)
                     celula.value = valor if data is None else data

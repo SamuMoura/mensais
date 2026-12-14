@@ -565,7 +565,7 @@ def _mapear_origem(linhas, chave):
     for num, valores in linhas:
         cab = {}
         for idx, valor in enumerate(valores):
-            n = normalizar(valor)
+            n = m.normalizar_cabecalho(valor)
             if n and n not in cab:
                 cab[n] = idx
         encontrados = {}

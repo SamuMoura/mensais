@@ -49,6 +49,7 @@ Pontos de atenção:
 - **Contatos Ativos** recebem apenas registros cujo tipo de solicitação é exatamente *Contato Ativo*.
 - Em **TopMed**, os planos *Combo Check-Up Mulher* (Familiar e Individual) entram no recorte Check-Up Mulher, com ou sem o sufixo `- CHECK-UP`.
 - Em **TELESSAÚDE**, é usada somente a coluna **Data**.
+- Em **Agendamento**, os valores **PNE** da base (`Valor Particular - PNE` e `Valor RMS - PNE`) seguem o modelo do relatório. Se o modelo tem essas colunas, cada valor vai para a sua. Se não tem, o valor PNE é gravado na coluna normal quando estiver preenchido, inclusive com zero.
 - Em **Telefonia**, se a base tiver a coluna **Cliente**, só entram as chamadas do cliente selecionado. Chamadas de outros clientes ficam de fora, com aviso. Se nenhuma for do cliente, os indicadores não são atualizados. Sem essa coluna (ou com ela vazia), todas as chamadas são consideradas.
 - No **Relatório Resumido**, as datas são sempre gravadas como data, mesmo que o modelo esteja em formato Geral ou Texto.
 
