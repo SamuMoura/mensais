@@ -15,8 +15,7 @@ from xml.etree import ElementTree as ET
 
 import pandas as pd
 from openpyxl import load_workbook
-from openpyxl.utils.cell import (get_column_letter)
-from openpyxl.utils.cell import range_boundaries
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 import filtro
 import mapeamento as m
@@ -25,15 +24,6 @@ from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import compactar, limpar, normalizar
 from validacao import (DestinoInfo, ErroValidacao, _assinatura_arquivo,
                        _tabelas_por_aba_xlsx)
-
-_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
-
-
-def _q(ns, nome):
-    return f"{{{ns}}}{nome}"
-
 
 def _cabecalho(v):
     return normalizar(v)

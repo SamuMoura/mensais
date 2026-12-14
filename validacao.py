@@ -13,6 +13,7 @@ from openpyxl.utils.cell import column_index_from_string, range_boundaries
 
 import mapeamento as m
 from conversao import conversao_xlsb_disponivel
+from ooxml import _NS_MAIN, _NS_REL_DOC, _NS_REL_PKG, _caminho_relacionado, _q
 from planilhas import abrir_excel, ler_aba, linhas_dataframe, valor_python
 from texto import normalizar, vazio
 
@@ -188,21 +189,6 @@ def _programas_dataframe(dataframe, linha_cabecalho, colunas):
     valores = (normalizar(valor_python(dataframe.iat[indice, coluna - 1]))
                for indice in range(linha_cabecalho, len(dataframe)))
     return frozenset(valor for valor in valores if valor)
-
-
-_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_NS_REL_DOC = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_NS_REL_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
-
-
-def _q(ns, nome):
-    return f"{{{ns}}}{nome}"
-
-
-def _caminho_relacionado(base, target):
-    if target.startswith("/"):
-        return target.lstrip("/")
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), target))
 
 
 def _tabelas_por_aba_xlsx(caminho):

@@ -12,11 +12,9 @@ from xml.etree import ElementTree as ET
 
 from openpyxl.formula.translate import Translator
 
+from ooxml import _NS_MAIN, _q, _xml_serializar
 from texto import normalizar
 
-_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_NS_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
 _MONTHS = {
     "janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4,
     "maio": 5, "junho": 6, "julho": 7, "agosto": 8,
@@ -46,10 +44,6 @@ _CATEGORIAS_COM_FALLBACK_PROPRIO = frozenset({
 })
 
 
-def _q(nome):
-    return f"{{{_NS}}}{nome}"
-
-
 def _coluna_referencia(ref):
     return re.match(r"([A-Z]+)", ref or "").group(1)
 
@@ -67,7 +61,7 @@ def _valor_compartilhado(zipfile, indice, compartilhadas):
         raiz = compartilhadas[indice]
     except (IndexError, TypeError):
         return ""
-    textos = [n.text or "" for n in raiz.iter(_q("t"))]
+    textos = [n.text or "" for n in raiz.iter(_q(_NS_MAIN, "t"))]
     return "".join(textos)
 
 
@@ -76,28 +70,28 @@ def _compartilhadas(zipfile):
     if nome not in zipfile.namelist():
         return []
     raiz = ET.fromstring(zipfile.read(nome))
-    return list(raiz.findall(_q("si")))
+    return list(raiz.findall(_q(_NS_MAIN, "si")))
 
 
 def _texto_celula(celula, compartilhadas):
     tipo = celula.get("t")
     if tipo == "s":
-        valor = celula.find(_q("v"))
+        valor = celula.find(_q(_NS_MAIN, "v"))
         return _valor_compartilhado(None, int(valor.text), compartilhadas) if valor is not None else ""
     if tipo == "inlineStr":
-        return "".join(n.text or "" for n in celula.iter(_q("t")))
-    valor = celula.find(_q("v"))
+        return "".join(n.text or "" for n in celula.iter(_q(_NS_MAIN, "t")))
+    valor = celula.find(_q(_NS_MAIN, "v"))
     return valor.text if valor is not None and valor.text is not None else ""
 
 
 def _linhas(raiz, compartilhadas):
     resultado = []
-    dados = raiz.find(_q("sheetData"))
+    dados = raiz.find(_q(_NS_MAIN, "sheetData"))
     if dados is None:
         return resultado
-    for linha in dados.findall(_q("row")):
+    for linha in dados.findall(_q(_NS_MAIN, "row")):
         valores = {}
-        for celula in linha.findall(_q("c")):
+        for celula in linha.findall(_q(_NS_MAIN, "c")):
             ref = celula.get("r", "")
             if ref:
                 valores[_coluna_numero(ref)] = _texto_celula(celula, compartilhadas)
@@ -108,7 +102,7 @@ def _linhas(raiz, compartilhadas):
 def _definir_vazio(celula):
     celula.attrib.pop("t", None)
     for nome in ("v", "is", "f"):
-        filho = celula.find(_q(nome))
+        filho = celula.find(_q(_NS_MAIN, nome))
         if filho is not None:
             celula.remove(filho)
 
@@ -116,20 +110,20 @@ def _definir_vazio(celula):
 def _definir_numero(celula, valor):
     celula.attrib.pop("t", None)
     for nome in ("is", "f"):
-        filho = celula.find(_q(nome))
+        filho = celula.find(_q(_NS_MAIN, nome))
         if filho is not None:
             celula.remove(filho)
-    filho = celula.find(_q("v"))
+    filho = celula.find(_q(_NS_MAIN, "v"))
     if filho is None:
-        filho = ET.SubElement(celula, _q("v"))
+        filho = ET.SubElement(celula, _q(_NS_MAIN, "v"))
     filho.text = str(int(valor))
 
 
 def _achar_celula(linha, coluna):
-    for celula in linha.findall(_q("c")):
+    for celula in linha.findall(_q(_NS_MAIN, "c")):
         if _coluna_numero(celula.get("r", "")) == coluna:
             return celula
-    celula = ET.Element(_q("c"), {"r": _numero_coluna(coluna) + str(linha.get("r"))})
+    celula = ET.Element(_q(_NS_MAIN, "c"), {"r": _numero_coluna(coluna) + str(linha.get("r"))})
     linha.append(celula)
     return celula
 
@@ -489,13 +483,13 @@ def _expandir_formulas_compartilhadas(raiz):
     reparar a planilha removendo fórmulas.
     """
     masters = {}
-    for celula in raiz.findall(f".//{_q('c')}"):
-        formula = celula.find(_q("f"))
+    for celula in raiz.findall(f".//{_q(_NS_MAIN, 'c')}"):
+        formula = celula.find(_q(_NS_MAIN, "f"))
         if formula is not None and formula.get("t") == "shared" and formula.text:
             masters[formula.get("si")] = (celula.get("r"), formula.text)
 
-    for celula in raiz.findall(f".//{_q('c')}"):
-        formula = celula.find(_q("f"))
+    for celula in raiz.findall(f".//{_q(_NS_MAIN, 'c')}"):
+        formula = celula.find(_q(_NS_MAIN, "f"))
         if formula is None or formula.get("t") != "shared":
             continue
         master = masters.get(formula.get("si"))
@@ -532,17 +526,17 @@ def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo)
         return False
     linha_fonte = demais[1]
     indice_insercao = int(linha_fonte.get("r")) + 1
-    dados = raiz.find(_q("sheetData"))
+    dados = raiz.find(_q(_NS_MAIN, "sheetData"))
     _expandir_formulas_compartilhadas(raiz)
     linha_modelo_insercao = deepcopy(linha_fonte)
-    linhas_existentes = list(dados.findall(_q("row")))
+    linhas_existentes = list(dados.findall(_q(_NS_MAIN, "row")))
 
     # Desloca primeiro as linhas originais abaixo do ponto de inserção.
     for linha in linhas_existentes:
         numero = int(linha.get("r", "0"))
-        for celula in linha.findall(_q("c")):
+        for celula in linha.findall(_q(_NS_MAIN, "c")):
             ref = celula.get("r", "")
-            formula = celula.find(_q("f"))
+            formula = celula.find(_q(_NS_MAIN, "f"))
             if formula is not None and formula.text:
                 formula.text = _ajustar_referencias_formula(formula.text, indice_insercao)
             if numero >= indice_insercao:
@@ -555,7 +549,7 @@ def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo)
     nova = linha_modelo_insercao
     nova.set("r", str(indice_insercao))
     coluna_rotulo = None
-    for celula in nova.findall(_q("c")):
+    for celula in nova.findall(_q(_NS_MAIN, "c")):
         ref = celula.get("r", "")
         match = re.fullmatch(r"([A-Z]+)(\d+)", ref)
         if not match:
@@ -564,7 +558,7 @@ def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo)
         celula.set("r", coluna + str(indice_insercao))
         if _categoria_linha(_texto_celula(celula, compartilhadas)) == "__demais__":
             coluna_rotulo = coluna
-        formula = celula.find(_q("f"))
+        formula = celula.find(_q(_NS_MAIN, "f"))
         if formula is not None and formula.text:
             origem = f"{coluna}{linha}"
             destino = f"{coluna}{indice_insercao}"
@@ -578,7 +572,7 @@ def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo)
                 pass
     if coluna_rotulo is None:
         return False
-    celula_rotulo = next((c for c in nova.findall(_q("c"))
+    celula_rotulo = next((c for c in nova.findall(_q(_NS_MAIN, "c"))
                           if c.get("r") == f"{coluna_rotulo}{indice_insercao}"), None)
     if celula_rotulo is None:
         return False
@@ -586,22 +580,22 @@ def _inserir_linha_categoria(raiz, compartilhadas, contagens, categoria, rotulo)
     for filho in list(celula_rotulo):
         celula_rotulo.remove(filho)
     celula_rotulo.set("t", "inlineStr")
-    inline = ET.SubElement(celula_rotulo, _q("is"))
-    ET.SubElement(inline, _q("t")).text = rotulo
+    inline = ET.SubElement(celula_rotulo, _q(_NS_MAIN, "is"))
+    ET.SubElement(inline, _q(_NS_MAIN, "t")).text = rotulo
 
-    atualizadas = [linha for linha in dados.findall(_q("row"))]
+    atualizadas = [linha for linha in dados.findall(_q(_NS_MAIN, "row"))]
     atualizadas.append(nova)
     atualizadas.sort(key=lambda linha: int(linha.get("r", "0")))
-    for linha in list(dados.findall(_q("row"))):
+    for linha in list(dados.findall(_q(_NS_MAIN, "row"))):
         dados.remove(linha)
     dados.extend(atualizadas)
 
     # Atualiza dimensões e referências de intervalos mantidas nesta aba.
-    dimension = raiz.find(_q("dimension"))
+    dimension = raiz.find(_q(_NS_MAIN, "dimension"))
     if dimension is not None and dimension.get("ref"):
         dimension.set("ref", _ajustar_intervalo(dimension.get("ref"), indice_insercao))
     for elemento in raiz.iter():
-        if elemento is dimension or elemento.tag == _q("c") or elemento.tag == _q("f"):
+        if elemento is dimension or elemento.tag == _q(_NS_MAIN, "c") or elemento.tag == _q(_NS_MAIN, "f"):
             continue
         for atributo in ("ref", "sqref"):
             valor = elemento.get(atributo)
@@ -672,7 +666,6 @@ def _atualizar_aba(zipfile, caminho, contagens, meses, *, secao=None,
     # O 77 Med declara namespaces adicionais usados por mc:Ignorable mesmo
     # quando não aparecem em tags editadas. Reutilizar o serializador do
     # gravador mantém essas declarações e evita XML inválido no Excel.
-    from gravacao import _xml_serializar
     return (_xml_serializar(raiz, original), caminho, sem_linha,
             totais_por_mes, set(por_categoria))
 

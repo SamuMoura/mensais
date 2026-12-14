@@ -45,6 +45,7 @@ Build: `.github/workflows/build-windows.yml` (Windows, Python 3.12, PyInstaller 
 | `filtro.py`, `aliases_clientes.py` | Catálogo e seleção de cliente/grupo; aliases jurídicos do NPS |
 | `regras.py` | Regras puras de classificação (Atendimentos / Online / Pendência) |
 | `processamento.py` | Simulação, conversões (CPF, data, dias úteis), resumo |
+| `ooxml.py` | Namespaces e funções básicas de XML (`_q`, `_xml_ler`, `_xml_serializar`, `_caminho_relacionado`) |
 | `gravacao.py` | Gravador OOXML (normal e "em fluxo" para abas ≥ 20 MB) |
 | `frequencia.py` | Aba "% Frequência de Utilização" |
 | `bases_adicionais.py` | Telefonia e Reclamações |
