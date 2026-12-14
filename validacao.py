@@ -13,6 +13,7 @@ from openpyxl.utils.cell import column_index_from_string, range_boundaries
 
 import mapeamento as m
 from conversao import conversao_xlsb_disponivel
+from ooxml import _NS_MAIN, _NS_REL_DOC, _NS_REL_PKG, _caminho_relacionado, _q
 from planilhas import abrir_excel, ler_aba, linhas_dataframe, valor_python
 from texto import normalizar, vazio
 
@@ -103,10 +104,29 @@ def assinaturas_arquivos(caminho_relatorio, caminho_origem):
     return (_assinatura_arquivo(caminho_relatorio), _assinatura_arquivo(caminho_origem))
 
 
-def entradas_inalteradas(validacao, caminho_relatorio, caminho_origem):
-    """Confirma que o snapshot validado ainda corresponde aos bytes de entrada."""
+def _metadados_arquivo(caminho):
+    """Assinatura sem o SHA-256 (caminho, dispositivo, inode, tamanho e modificação)."""
+    try:
+        arquivo = Path(caminho).expanduser().resolve(strict=True)
+        stat = arquivo.stat()
+        return (str(arquivo), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def entradas_inalteradas(validacao, caminho_relatorio, caminho_origem, *, completa=True):
+    """Confirma que o snapshot validado ainda corresponde às entradas.
+
+    completa=False compara só os metadados, sem reler os arquivos. Serve para
+    checagens intermediárias; antes de publicar a saída, use sempre a completa.
+    """
     if validacao is None or len(validacao.assinaturas_entrada) != 2:
         return False
+    if not completa:
+        return all(
+            assinatura is not None and _metadados_arquivo(caminho) == assinatura[:-1]
+            for caminho, assinatura in zip((caminho_relatorio, caminho_origem),
+                                           validacao.assinaturas_entrada))
     atuais = assinaturas_arquivos(caminho_relatorio, caminho_origem)
     return all(atuais) and atuais == validacao.assinaturas_entrada
 
@@ -188,21 +208,6 @@ def _programas_dataframe(dataframe, linha_cabecalho, colunas):
     valores = (normalizar(valor_python(dataframe.iat[indice, coluna - 1]))
                for indice in range(linha_cabecalho, len(dataframe)))
     return frozenset(valor for valor in valores if valor)
-
-
-_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_NS_REL_DOC = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_NS_REL_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
-
-
-def _q(ns, nome):
-    return f"{{{ns}}}{nome}"
-
-
-def _caminho_relacionado(base, target):
-    if target.startswith("/"):
-        return target.lstrip("/")
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), target))
 
 
 def _tabelas_por_aba_xlsx(caminho):

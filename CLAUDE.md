@@ -4,7 +4,7 @@ Contexto para agentes que trabalham neste repositório. O `README.md` é para o 
 
 ## O que é
 
-App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.0.9).
+App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.0.10).
 
 ## Invariantes — nunca quebrar
 
@@ -45,6 +45,7 @@ Build: `.github/workflows/build-windows.yml` (Windows, Python 3.12, PyInstaller 
 | `filtro.py`, `aliases_clientes.py` | Catálogo e seleção de cliente/grupo; aliases jurídicos do NPS |
 | `regras.py` | Regras puras de classificação (Atendimentos / Online / Pendência) |
 | `processamento.py` | Simulação, conversões (CPF, data, dias úteis), resumo |
+| `ooxml.py` | Namespaces e funções básicas de XML (`_q`, `_xml_ler`, `_xml_serializar`, `_caminho_relacionado`) |
 | `gravacao.py` | Gravador OOXML (normal e "em fluxo" para abas ≥ 20 MB) |
 | `frequencia.py` | Aba "% Frequência de Utilização" |
 | `bases_adicionais.py` | Telefonia e Reclamações |

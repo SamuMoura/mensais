@@ -6,6 +6,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -314,6 +315,18 @@ class TestAplicarBasesAdicionais(_Base):
             self.assertEqual(ws["C2"].value, "fim")
         finally:
             wb.close()
+
+    def test_aba_e_lida_uma_unica_vez_para_varias_celulas(self):
+        import gravacao
+        updates = [("Indicadores Mensais", f"{letra}{linha}", linha)
+                   for linha in range(1, 11) for letra in "BDE"]
+        with mock.patch.object(gravacao, "_xml_serializar",
+                               wraps=gravacao._xml_serializar) as serializar:
+            ba.aplicar_bases_adicionais(
+                self.saida, {"updates_telefonia": updates}, self.resultado)
+        self.assertEqual(serializar.call_count, 1)
+        self.assertEqual([n for n, _ in _celulas_da_aba(self.saida, "Indicadores Mensais")],
+                         list(range(1, 11)))
 
     def test_marcador_usa_total_da_frequencia_ou_contagem_de_registros(self):
         adicional = {"updates_reclamacoes": [

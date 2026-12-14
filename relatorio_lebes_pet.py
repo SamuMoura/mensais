@@ -22,10 +22,10 @@ from openpyxl.utils.datetime import from_excel
 
 from conversao import converter_xlsb_para_xlsx, diretorio_temporario
 from gravacao import (
-    _NS_REL_PKG, _aplicar_updates_xml, _atualizar_planilha_em_fluxo,
-    _caminho_relacionado, _forcar_recalculo, _mapear_abas, _preparar_estilos_data,
-    _q, _xml_ler,
+    _aplicar_updates_xml, _atualizar_planilha_em_fluxo, _forcar_recalculo,
+    _mapear_abas, _preparar_estilos_data,
 )
+from ooxml import _NS_REL_PKG, _caminho_relacionado, _q, _xml_ler
 from texto import normalizar
 from validacao import DestinoInfo
 

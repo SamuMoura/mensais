@@ -199,7 +199,8 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
     if validacao_previa is None:
         validacao = validar(caminho_relatorio, caminho_origem, caminho_saida, somente_leitura=True)
     else:
-        if not entradas_inalteradas(validacao_previa, caminho_relatorio, caminho_origem):
+        if not entradas_inalteradas(
+                validacao_previa, caminho_relatorio, caminho_origem, completa=False):
             raise ErroValidacao([
                 "Os arquivos de entrada mudaram desde a validação. Valide-os novamente antes de simular."
             ])
@@ -289,7 +290,8 @@ def simular(caminho_relatorio, caminho_origem, caminho_saida=None, selecao=None,
 
     filtro.verificar_resultado(res, selecao)
     _conferir_programas(res, validacao, programas)
-    if not entradas_inalteradas(validacao, caminho_relatorio, caminho_origem):
+    if not entradas_inalteradas(
+            validacao, caminho_relatorio, caminho_origem, completa=False):
         raise ErroValidacao([
             "Um arquivo de entrada foi alterado durante a simulação. Repita a validação e a simulação."
         ])

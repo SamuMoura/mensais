@@ -24,72 +24,12 @@ from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, to_excel
 import mapeamento as m
 from conversao import (ConversaoFormatoError, converter_xlsb_para_xlsx,
                        diretorio_temporario)
+from ooxml import (_NS_MAIN, _NS_REL_DOC, _NS_REL_PKG, _NS_XML, _caminho_relacionado,
+                   _q, _xml_ler, _xml_serializar)
 from processamento import (Ocorrencia, converter_cpf, converter_data,
                            converter_dias_uteis, simular)
 from texto import limpar, normalizar
 from validacao import ErroValidacao, entradas_inalteradas, validar
-
-_NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_NS_REL_DOC = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-_NS_REL_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
-_NS_XML = "http://www.w3.org/XML/1998/namespace"
-
-
-def _q(ns, nome):
-    return f"{{{ns}}}{nome}"
-
-
-def _xml_ler(conteudo):
-    """Parseia XML registrando os prefixos originais antes da serialização."""
-    import io
-    for _, (prefixo, uri) in ET.iterparse(io.BytesIO(conteudo), events=("start-ns",)):
-        try:
-            ET.register_namespace(prefixo or "", uri)
-        except ValueError:
-            pass
-    return ET.fromstring(conteudo)
-
-
-def _xml_serializar(raiz, original=None):
-    """Serializa preservando namespaces declarados mas citados em mc:Ignorable.
-
-    ElementTree remove declarações não referenciadas por tags/atributos, mesmo
-    quando os prefixos continuam listados no atributo mc:Ignorable. O Excel
-    considera esse XML inválido; recolocamos todas as declarações do elemento raiz.
-    """
-    conteudo = ET.tostring(raiz, encoding="utf-8", xml_declaration=True)
-    if not original:
-        return conteudo
-    original_bytes = original.encode("utf-8") if isinstance(original, str) else original
-    original_abertura = re.search(rb"<[^!?][^>]*>", original_bytes)
-    nova_abertura = re.search(rb"<[^!?][^>]*>", conteudo)
-    if not original_abertura or not nova_abertura:
-        return conteudo
-    declaracoes = re.findall(
-        rb"\sxmlns(?::([A-Za-z_][\w.:-]*))?=([\"'])(.*?)\2",
-        original_abertura.group(0),
-    )
-    abertura = nova_abertura.group(0)
-    prefixos_existentes = {
-        prefixo.decode("ascii") if prefixo else ""
-        for prefixo, _, _ in re.findall(
-            rb"\sxmlns(?::([A-Za-z_][\w.:-]*))?=([\"'])(.*?)\2", abertura
-        )
-    }
-    faltantes = []
-    for prefixo, aspas, uri in declaracoes:
-        nome = prefixo.decode("ascii") if prefixo else ""
-        if nome in prefixos_existentes:
-            continue
-        chave = b"xmlns" + (b":" + prefixo if prefixo else b"")
-        faltantes.append(b" " + chave + b"=" + aspas + uri + aspas)
-        prefixos_existentes.add(nome)
-    if not faltantes:
-        return conteudo
-    atualizado = abertura[:-1] + b"".join(faltantes) + b">"
-    inicio, fim = nova_abertura.span()
-    return conteudo[:inicio] + atualizado + conteudo[fim:]
-
 
 def _relacoes_pacote(zipfile, arquivo_relacoes):
     raiz = _xml_ler(zipfile.read(arquivo_relacoes))
@@ -97,12 +37,6 @@ def _relacoes_pacote(zipfile, arquivo_relacoes):
         rel.get("Id"): rel.get("Target")
         for rel in raiz.findall(_q(_NS_REL_PKG, "Relationship"))
     }
-
-
-def _caminho_relacionado(base, target):
-    if target.startswith("/"):
-        return target.lstrip("/")
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), target))
 
 
 def _mapear_abas(zipfile):
@@ -529,43 +463,64 @@ def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
 
 def _aplicar_updates_xml(zipfile, substituicoes, abas, updates, epoch,
                          resolver_estilo_data):
-    """Aplica atualizações de indicadores em XML preservando as demais células."""
+    """Aplica atualizações de indicadores em XML preservando as demais células.
+
+    Cada aba é lida e serializada uma única vez, qualquer que seja o número de
+    células atualizadas nela. Abas inexistentes no pacote são ignoradas.
+    """
+    por_caminho = {}
     for aba, coord, valor in updates:
         item = abas.get(normalizar(aba))
-        if not item:
-            continue
-        caminho = item[1]
-        xml = substituicoes.get(caminho, zipfile.read(caminho))
+        if item:
+            por_caminho.setdefault(item[1], []).append((coord, valor))
+    for caminho, atualizacoes in por_caminho.items():
+        xml = substituicoes.get(caminho)
+        if xml is None:
+            xml = zipfile.read(caminho)
         root = _xml_ler(xml)
-        celula = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
+        _atualizar_celulas(root, atualizacoes, epoch, resolver_estilo_data)
+        substituicoes[caminho] = _xml_serializar(root, xml)
+    return substituicoes
+
+
+def _atualizar_celulas(root, atualizacoes, epoch, resolver_estilo_data):
+    """Grava pares (coordenada, valor), criando na ordem as linhas e células ausentes."""
+    tag_linha, tag_celula = _q(_NS_MAIN, "row"), _q(_NS_MAIN, "c")
+    sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
+    celulas = {}
+    for celula in root.iter(tag_celula):
+        celulas.setdefault(celula.get("r"), celula)
+    linhas = {}
+    for linha in sheet_data.findall(tag_linha):
+        linhas.setdefault(linha.get("r"), linha)
+    linha_criada = False
+    for coord, valor in atualizacoes:
+        celula = celulas.get(coord)
         if celula is None:
-            letra, numero = coordinate_from_string(coord)
-            sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
-            linha = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
-                          if r.get("r") == str(numero)), None)
+            _letra, numero = coordinate_from_string(coord)
+            linha = linhas.get(str(numero))
             if linha is None:
-                linha = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
-                linhas = list(sheet_data.findall(_q(_NS_MAIN, "row"))) + [linha]
-                linhas.sort(key=lambda r: int(r.get("r", "0")))
-                for antiga in list(sheet_data):
-                    if antiga.tag == _q(_NS_MAIN, "row"):
-                        sheet_data.remove(antiga)
-                sheet_data.extend(linhas)
-            celula = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
-            existentes = linha.findall(_q(_NS_MAIN, "c"))
+                linha = ET.SubElement(sheet_data, tag_linha, {"r": str(numero)})
+                linhas[str(numero)] = linha
+                linha_criada = True
+            celula = ET.Element(tag_celula, {"r": coord})
+            existentes = linha.findall(tag_celula)
             estilo = next((c.get("s") for c in existentes if c.get("s")), None)
             if estilo:
                 celula.set("s", estilo)
             existentes.append(celula)
             existentes.sort(key=lambda c: column_index_from_string(
                 "".join(ch for ch in c.get("r", "") if ch.isalpha())))
-            for antiga in list(linha):
-                if antiga.tag == _q(_NS_MAIN, "c"):
-                    linha.remove(antiga)
+            for antiga in linha.findall(tag_celula):
+                linha.remove(antiga)
             linha.extend(existentes)
+            celulas[coord] = celula
         _atualizar_celula(celula, valor, epoch, resolver_estilo_data)
-        substituicoes[caminho] = _xml_serializar(root, xml)
-    return substituicoes
+    if linha_criada:
+        ordenadas = sorted(sheet_data.findall(tag_linha), key=lambda r: int(r.get("r", "0")))
+        for linha in ordenadas:
+            sheet_data.remove(linha)
+        sheet_data.extend(ordenadas)
 
 
 def _celula_tem_conteudo(celula):
@@ -948,7 +903,9 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
             "A seleção de cliente mudou desde a simulação. Simule novamente antes de gravar."
         ])
     validacao = resultado.validacao
-    if not entradas_inalteradas(validacao, str(relatorio), str(origem)):
+    # No .xlsb a checagem final usa a cópia convertida; o original só é conferido aqui.
+    if not entradas_inalteradas(validacao, str(relatorio), str(origem),
+                                completa=relatorio.suffix.lower() == ".xlsb"):
         raise ErroValidacao([
             "Os arquivos de entrada mudaram desde a simulação. Valide e simule novamente antes de gravar."
         ])

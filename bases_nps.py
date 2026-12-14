@@ -21,6 +21,7 @@ from openpyxl.utils.datetime import WINDOWS_EPOCH
 import filtro
 import mapeamento as m
 from aliases_clientes import cliente_canonico
+from ooxml import _NS_MAIN, _q, _xml_ler, _xml_serializar
 from planilhas import abrir_excel, ler_aba, linhas_dataframe
 from texto import normalizar
 from validacao import DestinoInfo, ErroValidacao, _tabelas_por_aba_xlsx
@@ -1084,7 +1085,7 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
 
 def _escrever_resumo_nps_xml(zipfile, abas, epoch, resolver_estilo_data, updates):
     """Aplica apenas indicadores em OOXML quando não há detalhe novo a gravar."""
-    from gravacao import FormulaExcel, _NS_MAIN, _q, _xml_ler, _xml_serializar, _atualizar_celula
+    from gravacao import FormulaExcel, _atualizar_celula
     from openpyxl.utils.cell import coordinate_from_string
 
     substituicoes = {}
@@ -1142,8 +1143,7 @@ def escrever_nps_xml(zipfile, abas, epoch, resolver_estilo_data, nps_resultado, 
     if not nps_resultado:
         return {}
     from gravacao import (
-        FormulaExcel, _NS_MAIN, _q, _xml_ler, _xml_serializar,
-        _atualizar_celula, _celula_tem_conteudo, _linha_para_xml,
+        FormulaExcel, _atualizar_celula, _celula_tem_conteudo, _linha_para_xml,
         _arquivo_tabela, _atualizar_referencia, _valor_gravacao,
     )
     destino = destino_atual
