@@ -903,7 +903,9 @@ def gravar(caminho_relatorio, caminho_origem, caminho_saida, sobrescrever=False,
             "A seleção de cliente mudou desde a simulação. Simule novamente antes de gravar."
         ])
     validacao = resultado.validacao
-    if not entradas_inalteradas(validacao, str(relatorio), str(origem)):
+    # No .xlsb a checagem final usa a cópia convertida; o original só é conferido aqui.
+    if not entradas_inalteradas(validacao, str(relatorio), str(origem),
+                                completa=relatorio.suffix.lower() == ".xlsb"):
         raise ErroValidacao([
             "Os arquivos de entrada mudaram desde a simulação. Valide e simule novamente antes de gravar."
         ])

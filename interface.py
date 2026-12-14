@@ -2126,7 +2126,7 @@ class App(ttk.Frame):
     def _simular_com_cache(relatorio, origem, saida, selecao, validacao_previa, adicionais=()):
         """Revalida em segundo plano se o fingerprint mudou; caso contrário, reutiliza-o."""
         if validacao_previa is not None and not entradas_inalteradas(
-                validacao_previa, relatorio, origem):
+                validacao_previa, relatorio, origem, completa=False):
             validacao_previa = None
         res = simular(relatorio, origem, saida, selecao=selecao,
                       validacao_previa=validacao_previa)

@@ -4,15 +4,18 @@ import tempfile
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
+from unittest import mock
 from zipfile import ZipFile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from openpyxl import Workbook, load_workbook
 
+import processamento
+import validacao as modulo_validacao
 from filtro import criar_selecao
 from gravacao import _planejar_indicadores_volume, gravar
-from processamento import ErroValidacao
+from processamento import ErroValidacao, simular
 from tests.test_processamento import criar_origem, criar_relatorio
 from validacao import validar
 
@@ -91,6 +94,43 @@ class TestGravacao(unittest.TestCase):
             gravar(self.rel, self.ori, self.out)
         with open(self.out, "rb") as f:
             self.assertEqual(f.read(), b"nao sobrescrever")
+
+    def _alterar_origem(self, *, manter_metadados=False):
+        """Troca um byte da origem, mantendo o tamanho."""
+        stat = os.stat(self.ori)
+        with open(self.ori, "r+b") as f:
+            f.seek(-1, os.SEEK_END)
+            ultimo = f.read(1)
+            f.seek(-1, os.SEEK_END)
+            f.write(bytes([ultimo[0] ^ 1]))
+        ns = stat.st_mtime_ns if manter_metadados else stat.st_mtime_ns + 10**9
+        os.utime(self.ori, ns=(stat.st_atime_ns, ns))
+
+    def test_detecta_entrada_alterada_durante_a_simulacao(self):
+        ler = processamento.ler_registros
+
+        def ler_e_alterar(*args, **kwargs):
+            yield from ler(*args, **kwargs)
+            self._alterar_origem()
+
+        with mock.patch.object(processamento, "ler_registros", ler_e_alterar):
+            with self.assertRaisesRegex(ErroValidacao, "alterado durante a simulação"):
+                simular(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
+
+    def test_hash_final_detecta_alteracao_com_metadados_iguais(self):
+        resultado = simular(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
+        self._alterar_origem(manter_metadados=True)
+        with self.assertRaisesRegex(ErroValidacao, "alterado durante a gravação"):
+            gravar(self.rel, self.ori, self.out, selecao=SELECAO_TESTE,
+                   resultado_previo=resultado)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_hash_das_entradas_so_na_validacao_e_antes_de_publicar(self):
+        with mock.patch.object(modulo_validacao, "_assinatura_arquivo",
+                               wraps=modulo_validacao._assinatura_arquivo) as assinar:
+            gravar(self.rel, self.ori, self.out, selecao=SELECAO_TESTE)
+        # 2 arquivos x (antes e depois da validação + publicação)
+        self.assertEqual(assinar.call_count, 6)
 
     def test_bloqueia_saida_igual_ao_relatorio(self):
         with self.assertRaises(ErroValidacao):
