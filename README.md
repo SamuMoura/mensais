@@ -1,6 +1,6 @@
 # Automação do Relatório de Qualidade
 
-**Versão v1.0.10**
+**Versão v1.0.11**
 
 Aplicativo para Windows que importa os registros da base **ACIONAMENTOS** para o relatório de qualidade de um cliente, sempre em uma **nova cópia `.xlsx`**. Os arquivos originais nunca são alterados.
 
@@ -62,4 +62,4 @@ Pontos de atenção:
 
 ## Suporte
 
-Em caso de dúvida ou erro, informe a versão do aplicativo (v1.0.10), o cliente selecionado e a mensagem exibida no painel de resultado. Não envie nomes, CPFs ou protocolos reais.
+Em caso de dúvida ou erro, informe a versão do aplicativo (v1.0.11), o cliente selecionado e a mensagem exibida no painel de resultado. Não envie nomes, CPFs ou protocolos reais.
