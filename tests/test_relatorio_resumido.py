@@ -279,18 +279,45 @@ class TestGravar(_Base):
         finally:
             wb.close()
 
-    def test_data_herda_formato_geral_do_modelo(self):
-        # Comportamento atual registrado em "Achados" (PLANO_CLAUDE_CODE.md):
-        # se a linha 2 do modelo estiver em formato Geral, a data é gravada
-        # como serial do Excel. Ajustar este teste se a regra mudar.
+    def test_data_sai_como_data_em_qualquer_formato_do_modelo(self):
         criar_base_abas(self.base)
-        criar_modelo(self.modelo, formato_data=None)
-        rr.gravar_relatorio_resumido(self.base, self.modelo, self.saida, ["CLIENTE A"])
-        wb = load_workbook(self.saida)
-        try:
-            self.assertFalse(wb["ATENDIMENTO"]["A2"].is_date)
-        finally:
-            wb.close()
+        for indice, formato in enumerate((None, "@", "0.00", "hh:mm", "DD/MM/YYYY")):
+            with self.subTest(formato=formato):
+                saida = self.dir / f"saida{indice}.xlsx"
+                criar_modelo(self.modelo, formato_data=formato)
+                rr.gravar_relatorio_resumido(self.base, self.modelo, saida, ["CLIENTE A"])
+                wb = load_workbook(saida)
+                try:
+                    for destino, dia in (("ATENDIMENTO", 1), ("CONTATO ATIVO", 3),
+                                         ("AGENDAMENTO", 4), ("TELESSAÚDE", 6)):
+                        celula = wb[destino]["A2"]
+                        self.assertEqual(celula.value, datetime(2026, 10, dia))
+                        self.assertIn("yy", celula.number_format.lower())
+                    self.assertFalse(wb["ATENDIMENTO"]["G2"].is_date)  # CPF
+                finally:
+                    wb.close()
+
+    def test_data_em_texto_ou_serial_na_base_sai_como_data(self):
+        for indice, valor in enumerate(("01/10/2026", "2026-10-01", 46296)):
+            with self.subTest(valor=valor):
+                criar_base_abas(self.base)
+                wb = load_workbook(self.base)
+                wb["ACIONAMENTO"]["B2"].value = valor
+                wb["ACIONAMENTO"]["B2"].number_format = "General"
+                wb.save(self.base)
+                wb.close()
+                criar_modelo(self.modelo, formato_data=None)
+                saida = self.dir / f"saida{indice}.xlsx"
+                rr.gravar_relatorio_resumido(self.base, self.modelo, saida, ["CLIENTE A"])
+                wb = load_workbook(saida)
+                try:
+                    self.assertEqual(wb["ATENDIMENTO"]["A2"].value, datetime(2026, 10, 1))
+                finally:
+                    wb.close()
+
+    def test_texto_que_nao_e_data_e_preservado(self):
+        for valor in ("A confirmar", "10", "10/10/2026 ou 11/10/2026", "", None, True, 5):
+            self.assertIsNone(rr._para_data(valor), valor)
 
     def test_sem_cliente_selecionado_nao_grava(self):
         criar_base_abas(self.base)
