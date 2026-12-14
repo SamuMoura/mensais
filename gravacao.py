@@ -529,43 +529,64 @@ def _planejar_indicadores_volume(relatorio, resultado, frequencia_resumo):
 
 def _aplicar_updates_xml(zipfile, substituicoes, abas, updates, epoch,
                          resolver_estilo_data):
-    """Aplica atualizações de indicadores em XML preservando as demais células."""
+    """Aplica atualizações de indicadores em XML preservando as demais células.
+
+    Cada aba é lida e serializada uma única vez, qualquer que seja o número de
+    células atualizadas nela. Abas inexistentes no pacote são ignoradas.
+    """
+    por_caminho = {}
     for aba, coord, valor in updates:
         item = abas.get(normalizar(aba))
-        if not item:
-            continue
-        caminho = item[1]
-        xml = substituicoes.get(caminho, zipfile.read(caminho))
+        if item:
+            por_caminho.setdefault(item[1], []).append((coord, valor))
+    for caminho, atualizacoes in por_caminho.items():
+        xml = substituicoes.get(caminho)
+        if xml is None:
+            xml = zipfile.read(caminho)
         root = _xml_ler(xml)
-        celula = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
+        _atualizar_celulas(root, atualizacoes, epoch, resolver_estilo_data)
+        substituicoes[caminho] = _xml_serializar(root, xml)
+    return substituicoes
+
+
+def _atualizar_celulas(root, atualizacoes, epoch, resolver_estilo_data):
+    """Grava pares (coordenada, valor), criando na ordem as linhas e células ausentes."""
+    tag_linha, tag_celula = _q(_NS_MAIN, "row"), _q(_NS_MAIN, "c")
+    sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
+    celulas = {}
+    for celula in root.iter(tag_celula):
+        celulas.setdefault(celula.get("r"), celula)
+    linhas = {}
+    for linha in sheet_data.findall(tag_linha):
+        linhas.setdefault(linha.get("r"), linha)
+    linha_criada = False
+    for coord, valor in atualizacoes:
+        celula = celulas.get(coord)
         if celula is None:
-            letra, numero = coordinate_from_string(coord)
-            sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
-            linha = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
-                          if r.get("r") == str(numero)), None)
+            _letra, numero = coordinate_from_string(coord)
+            linha = linhas.get(str(numero))
             if linha is None:
-                linha = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
-                linhas = list(sheet_data.findall(_q(_NS_MAIN, "row"))) + [linha]
-                linhas.sort(key=lambda r: int(r.get("r", "0")))
-                for antiga in list(sheet_data):
-                    if antiga.tag == _q(_NS_MAIN, "row"):
-                        sheet_data.remove(antiga)
-                sheet_data.extend(linhas)
-            celula = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
-            existentes = linha.findall(_q(_NS_MAIN, "c"))
+                linha = ET.SubElement(sheet_data, tag_linha, {"r": str(numero)})
+                linhas[str(numero)] = linha
+                linha_criada = True
+            celula = ET.Element(tag_celula, {"r": coord})
+            existentes = linha.findall(tag_celula)
             estilo = next((c.get("s") for c in existentes if c.get("s")), None)
             if estilo:
                 celula.set("s", estilo)
             existentes.append(celula)
             existentes.sort(key=lambda c: column_index_from_string(
                 "".join(ch for ch in c.get("r", "") if ch.isalpha())))
-            for antiga in list(linha):
-                if antiga.tag == _q(_NS_MAIN, "c"):
-                    linha.remove(antiga)
+            for antiga in linha.findall(tag_celula):
+                linha.remove(antiga)
             linha.extend(existentes)
+            celulas[coord] = celula
         _atualizar_celula(celula, valor, epoch, resolver_estilo_data)
-        substituicoes[caminho] = _xml_serializar(root, xml)
-    return substituicoes
+    if linha_criada:
+        ordenadas = sorted(sheet_data.findall(tag_linha), key=lambda r: int(r.get("r", "0")))
+        for linha in ordenadas:
+            sheet_data.remove(linha)
+        sheet_data.extend(ordenadas)
 
 
 def _celula_tem_conteudo(celula):

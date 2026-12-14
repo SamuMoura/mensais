@@ -15,8 +15,7 @@ from xml.etree import ElementTree as ET
 
 import pandas as pd
 from openpyxl import load_workbook
-from openpyxl.utils.cell import (column_index_from_string, coordinate_from_string,
-                                 get_column_letter)
+from openpyxl.utils.cell import (get_column_letter)
 from openpyxl.utils.cell import range_boundaries
 
 import filtro
@@ -916,8 +915,7 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
            if path and fingerprint):
         raise ErroValidacao(["Uma base adicional foi alterada desde a simulação. Simule novamente."])
     from gravacao import (_mapear_abas, _preparar_estilos_data, _atualizar_planilha,
-                          _xml_ler, _xml_serializar, _atualizar_celula,
-                          _desanexar_querytables)
+                          _aplicar_updates_xml, _desanexar_querytables, _xml_ler)
     substituicoes = {}
     removidas = set()
     with ZipFile(caminho_saida, "r") as zin:
@@ -937,6 +935,7 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
                 resolver_estilo_data, resultado))
         updates_todas = (list(adicional.get("updates_reclamacoes", ()))
                          + list(adicional.get("updates_telefonia", ())))
+        updates_resolvidos = []
         for aba, coord, valor in updates_todas:
             if (isinstance(valor, tuple) and len(valor) == 2
                     and valor[0] == _MARCADOR_TOTAL_FREQUENCIA):
@@ -945,41 +944,11 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
                 total_frequencia = totais_mes.get(valor[1])
                 valor = int(total_frequencia if total_frequencia
                             else _total_registros_mes(resultado, valor[1]))
-            item = abas.get(normalizar(aba))
-            if not item:
+            if not abas.get(normalizar(aba)):
                 raise ValueError(f"A aba de indicadores '{aba}' não foi localizada no pacote XLSX.")
-            caminho_xml = item[1]
-            xml = substituicoes.get(caminho_xml, zin.read(caminho_xml))
-            root = _xml_ler(xml)
-            cell = root.find(f".//{_q(_NS_MAIN, 'c')}[@r='{coord}']")
-            if cell is None:
-                _letra, numero = coordinate_from_string(coord)
-                sheet_data = root.find(_q(_NS_MAIN, "sheetData"))
-                row = next((r for r in sheet_data.findall(_q(_NS_MAIN, "row"))
-                            if r.get("r") == str(numero)), None)
-                if row is None:
-                    row = ET.Element(_q(_NS_MAIN, "row"), {"r": str(numero)})
-                    rows = list(sheet_data.findall(_q(_NS_MAIN, "row")))
-                    rows.append(row)
-                    rows.sort(key=lambda r: int(r.get("r", "0")))
-                    for old in list(sheet_data):
-                        if old.tag == _q(_NS_MAIN, "row"):
-                            sheet_data.remove(old)
-                    sheet_data.extend(rows)
-                cell = ET.Element(_q(_NS_MAIN, "c"), {"r": coord})
-                same_row = row.findall(_q(_NS_MAIN, "c"))
-                styled = next((c.get("s") for c in same_row if c.get("s")), None)
-                if styled:
-                    cell.set("s", styled)
-                same_row.append(cell)
-                same_row.sort(key=lambda c: column_index_from_string(
-                    "".join(ch for ch in c.get("r", "") if ch.isalpha())))
-                for old in list(row):
-                    if old.tag == _q(_NS_MAIN, "c"):
-                        row.remove(old)
-                row.extend(same_row)
-            _atualizar_celula(cell, valor, epoch, resolver_estilo_data)
-            substituicoes[caminho_xml] = _xml_serializar(root, xml)
+            updates_resolvidos.append((aba, coord, valor))
+        _aplicar_updates_xml(zin, substituicoes, abas, updates_resolvidos, epoch,
+                             resolver_estilo_data)
         nps = adicional.get("nps")
         if nps and (nps.registros or nps.updates_resumo):
             from bases_nps import _cabecalho_destino, escrever_nps_xml
