@@ -718,7 +718,8 @@ def _classificar_blocos_nps(blocos, selecao, periodo, quadros):
     bloco = blocos[0]
     chave = (bloco["aba"], bloco["header_idx"])
     quadro = _quadro_geral(quadros, periodo)
-    if _quadros_do_cliente(quadros, selecao) or quadro is None:
+    if selecao.cliente == "santander" or quadro is None:
+        # O Santander tem quadros próprios e uma única tabela, que é a dele.
         # Sem quadro geral não há como medir a ordem de grandeza: o bloco
         # segue a escolha de sempre (nome no bloco ou 5% da Frequência).
         return gerais, excluir, avisos
@@ -749,6 +750,50 @@ def _classificar_blocos_nps(blocos, selecao, periodo, quadros):
 def _contagem_pnd(notas):
     return (sum(1 for n in notas if n >= 9), sum(1 for n in notas if 7 <= n <= 8),
             sum(1 for n in notas if 0 <= n <= 6))
+
+
+def _metricas_quadros_cliente(quadros, selecao, periodo, contagem_base):
+    """Soma os quadros próprios do cliente (Santander) na Consolidado.
+
+    Devolve ``(contagem, avisos, gravar_bloco)``. ``contagem`` é ``(P, N, D)``
+    ou ``None`` quando o bloco deve seguir a contagem da Base. Um quadro sem a
+    linha do mês herda o mês dos outros quadros do cliente.
+    """
+    avisos = []
+    if selecao.cliente != "santander":
+        return None, avisos, True
+    proprios = _quadros_do_cliente(quadros, selecao)
+    if not proprios:
+        avisos.append(
+            "NPS/CSAT: o arquivo de NPS não tem quadros do Santander na aba Consolidado; o "
+            "bloco foi calculado pela Base. Confira os números no Excel.")
+        return None, avisos, True
+    meses = {q["mes"] for q in proprios if q["mes"] is not None}
+    if len(meses) > 1:
+        nomes = ", ".join(_mes_nome(m_) for m_ in sorted(meses))
+        avisos.append(
+            f"NPS/CSAT: os quadros do Santander são de meses diferentes ({nomes}); o bloco do "
+            "Santander não foi alterado. Confira o arquivo de NPS.")
+        return None, avisos, False
+    if not meses:
+        avisos.append(
+            "NPS/CSAT: os quadros do Santander não informam o mês; foi considerada a "
+            f"competência da Base ({_mes_nome(periodo[1])}/{periodo[0]}). Confira no Excel.")
+    elif meses != {periodo[1]}:
+        avisos.append(
+            f"NPS/CSAT: os quadros do Santander são de {_mes_nome(next(iter(meses)))}, mas a "
+            f"competência da Base é {_mes_nome(periodo[1])}/{periodo[0]}; o bloco do Santander "
+            "não foi alterado. Confira se o arquivo de NPS é do mês certo.")
+        return None, avisos, False
+    contagem = tuple(sum(q[k] for q in proprios)
+                     for k in ("promotores", "neutros", "detratores"))
+    if contagem != tuple(contagem_base):
+        avisos.append(
+            "NPS/CSAT: a soma dos quadros do Santander (Promotores/Neutros/Detratores "
+            f"{'/'.join(map(str, contagem))}) é diferente da contagem do Santander na Base "
+            f"({'/'.join(map(str, contagem_base))}). O bloco recebeu a soma dos quadros; "
+            "confira o arquivo de NPS.")
+    return contagem, avisos, True
 
 
 def _updates_bloco_geral(gerais, quadros, periodo, contagem_base):
@@ -1334,10 +1379,15 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     if not resultado.registros:
         resultado.avisos.append(f"NPS/CSAT: não há pesquisas elegíveis para {selecao.descricao} na competência {resultado.mes_nome}/{periodo[0]}.")
 
-    promotores = sum(1 for n in valid_nps if n >= 9)
-    neutros = sum(1 for n in valid_nps if 7 <= n <= 8)
-    detratores = sum(1 for n in valid_nps if 0 <= n <= 6)
-    nps = ((promotores - detratores) / len(valid_nps)) if valid_nps else None
+    promotores, neutros, detratores = _contagem_pnd(valid_nps)
+    respondidas = len(valid_nps)
+    contagem_quadros, avisos_quadros, gravar_bloco = _metricas_quadros_cliente(
+        quadros, selecao, periodo, (promotores, neutros, detratores))
+    resultado.avisos.extend(avisos_quadros)
+    if contagem_quadros is not None:
+        promotores, neutros, detratores = contagem_quadros
+        respondidas = sum(contagem_quadros)
+    nps = ((promotores - detratores) / respondidas) if respondidas else None
     if not valid_nps:
         resultado.avisos.append("NPS/CSAT: nenhuma nota NPS válida; indicador será exibido em branco, não como zero.")
     if not csat_a:
@@ -1348,10 +1398,10 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     # blocos específicos; em 77MED, ``referencia`` já é Orientação + Teleconsultas.
     tentativas = (bloco_resumo["referencia"]["valor"]
                   if bloco_resumo["referencia"] else bloco_resumo["tentativas"])
-    taxa_retorno = (len(valid_nps) / tentativas
+    taxa_retorno = (respondidas / tentativas
                     if tentativas is not None and tentativas > 0 else None)
     resultado.metricas = {
-        "respondidas": len(valid_nps), "promotores": promotores,
+        "respondidas": respondidas, "promotores": promotores,
         "neutros": neutros, "detratores": detratores, "nps": nps,
         "tentativas": tentativas,
         "taxa_retorno": taxa_retorno,
@@ -1371,9 +1421,12 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         resultado.ultima_linha_prevista = max(
             [destino.linha_cabecalho, *linhas_detalhe]
         )
-    updates, avisos, conflitos = _localizar_resumo(
-        relatorio, selecao, periodo, resultado.metricas, destino,
-        resultado.ultima_linha_prevista, bloco_resumo)
+    if gravar_bloco:
+        updates, avisos, conflitos = _localizar_resumo(
+            relatorio, selecao, periodo, resultado.metricas, destino,
+            resultado.ultima_linha_prevista, bloco_resumo)
+    else:
+        updates, avisos, conflitos = [], [], []
     resultado.updates_resumo = updates + updates_geral
     resultado.avisos.extend(avisos)
     resultado.conflitos = conflitos + conflitos_geral

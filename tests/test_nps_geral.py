@@ -283,6 +283,68 @@ class TestGravarBlocoGeral(unittest.TestCase):
             wb.close()
 
 
+class TestSantanderSomaDosQuadros(unittest.TestCase):
+    """O Santander tem tabela única sem rótulo e quadros próprios na Consolidado."""
+
+    def setUp(self):
+        self._temp = TemporaryDirectory()
+        self.dir = Path(self._temp.name)
+        self.rel = self.dir / "rel.xlsx"
+        self.nps = self.dir / "nps.xlsx"
+        criar_relatorio(self.rel, [("Coluna1", (1, 1, 1), None)])
+
+    def tearDown(self):
+        self._temp.cleanup()
+
+    def _simular(self, quadros):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Base"
+        ws.append(["Data da Pesquisa", "Cliente", "Contrato", "NPS"])
+        for nota in (10, 9, 7, 2):  # Base do Santander: 2/1/1
+            ws.append([datetime(2026, 11, 5), "SANTANDER", "CONTRATO S", nota])
+        ws.append([datetime(2026, 11, 6), "CLIENTE Y", "CONTRATO Y", 10])
+        criar_consolidado(wb.create_sheet("Consolidado"), [QUADRO_GERAL, *quadros])
+        wb.save(self.nps)
+        wb.close()
+        resultado = simular_nps(self.rel, self.nps, criar_selecao("Santander"),
+                                frequencia_prevista={"total_geral_por_mes": {11: 40}})
+        celulas = {coord: valor for aba, coord, valor in resultado.updates_resumo
+                   if aba == "NPS e CSAT"}
+        return resultado, celulas
+
+    def test_soma_os_quadros_e_quadro_sem_mes_herda_o_mes(self):
+        resultado, celulas = self._simular([
+            ("Novembro", "Santander  - Teleconsulta - Fone + APP", 1, 1, 1, True),
+            (None, "Santander  - Presencial", 1, None, 0, False),
+        ])
+        self.assertEqual([celulas[f"M{r}"] for r in (4, 5, 6, 7)], [2, 1, 1, 4])
+        self.assertEqual(resultado.bloco_geral, "")  # tabela única é do cliente
+        self.assertFalse([a for a in resultado.avisos if "Santander" in a], resultado.avisos)
+        self.assertEqual(len(resultado.registros), 4)
+
+    def test_soma_diferente_da_base_grava_a_soma_e_avisa(self):
+        resultado, celulas = self._simular([
+            ("Novembro", "Santander  - Teleconsulta - Fone + APP", 1, 1, 1, True),
+            (None, "Santander  - Presencial", 3, None, 0, False),
+        ])
+        self.assertEqual([celulas[f"M{r}"] for r in (4, 5, 6, 7)], [4, 1, 1, 6])
+        self.assertTrue(any("4/1/1" in a and "2/1/1" in a for a in resultado.avisos))
+
+    def test_sem_quadros_do_santander_usa_a_base_e_avisa(self):
+        resultado, celulas = self._simular([])
+        self.assertEqual([celulas[f"M{r}"] for r in (4, 5, 6)], [2, 1, 1])
+        self.assertTrue(any("não tem quadros do Santander" in a for a in resultado.avisos))
+
+    def test_mes_dos_quadros_diferente_nao_grava_o_bloco(self):
+        resultado, celulas = self._simular([
+            ("Outubro", "Santander  - Teleconsulta - Fone + APP", 1, 1, 1, True),
+        ])
+        self.assertEqual(celulas, {})
+        self.assertEqual(len(resultado.registros), 4)  # o detalhe segue normal
+        self.assertTrue(any("não foi alterado" in a for a in resultado.avisos))
+
+
 class TestLerQuadrosNps(unittest.TestCase):
     def _arquivo(self, temp, com_consolidado=True):
         caminho = Path(temp) / "nps.xlsx"
