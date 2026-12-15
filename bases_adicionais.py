@@ -948,7 +948,10 @@ def aplicar_bases_adicionais(caminho_saida, adicional, resultado):
         nps = adicional.get("nps")
         if nps and (nps.registros or nps.updates_resumo):
             from bases_nps import _cabecalho_destino, escrever_nps_xml
-            destino_nps, dataframe_nps = _cabecalho_destino(caminho_saida)
+            # Só o detalhe precisa da aba Base NPS; o bloco geral pode ser
+            # gravado num relatório que não tem essa aba.
+            destino_nps, dataframe_nps = (_cabecalho_destino(caminho_saida)
+                                          if nps.registros else (None, None))
             substituicoes.update(escrever_nps_xml(
                 zin, abas, epoch, resolver_estilo_data, nps, resultado,
                 destino_nps, dataframe_nps))
