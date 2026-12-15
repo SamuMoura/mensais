@@ -174,6 +174,107 @@ Fazer depois do merge da Fase 3 e antes de começar a Fase 4. Mesmo fluxo das fa
 
 ---
 
+## Fase 5 — NPS geral a partir dos quadros do arquivo de NPS
+
+Independente da Fase 4: pode ser feita antes ou depois dela. Branch `fase-5-nps-geral`, mesmo fluxo das outras fases. Todos os testes usam planilhas sintéticas (invariante 7: nada de nomes de empresas reais nos testes).
+
+**Contexto (regra nova, decidida pelo Samuel em 15/12/2026)**
+- Hoje o app lê só a aba de detalhe do arquivo de NPS (**Base**) e **nunca** grava blocos Geral/RMS Geral. Essa regra muda nesta fase.
+- O arquivo de NPS tem uma aba **Consolidado** com quadros de resumo abaixo do "Total Geral". Cada quadro tem: uma linha com o mês (às vezes falta), uma linha com o título e as linhas `Promotores`, `Neutros`, `Detratores` e `NPS`, com as quantidades numa coluna e os percentuais na coluna seguinte. Exemplo real (novembro): H45 `Novembro`, H46 `Rede Mais Saúde`, H47:H50 com os rótulos, J47:J49 com as quantidades e K com os percentuais.
+- O layout varia: rótulo `NPS  ` com espaços sobrando; títulos com espaço duplo (`Santander  - Presencial`); o NPS às vezes está na coluna das quantidades; o quadro `Santander  - Presencial` não tem a linha do mês e tem a quantidade de Neutros vazia (vale 0). **Localizar por título e rótulo, nunca por célula fixa.**
+- Conferido no arquivo de novembro: o quadro `Rede Mais Saúde` é igual à contagem de **todas** as pesquisas válidas da Base (1197/68/105), e a soma dos quadros do Santander (232+2 / 17 / 20) é igual à contagem do Santander na Base.
+
+**Decisões do Samuel (15/12/2026, antes de começar)**
+- Não criar tags/releases para 1.0.10 e 1.0.11.
+- Corrigir nesta fase as datas ISO em texto lidas com dia e mês trocados (achado T3.2), em `bases_nps._parse_data` e `bases_adicionais._parse_data` (tarefa T5.0).
+- T5.3: quadro `Rede Mais Saúde` sem a linha do mês → avisar e gravar, assumindo a competência da Base.
+- T5.4: quadro do Santander sem a linha do mês herda o mês dos outros quadros do Santander.
+
+### T5.0 — Datas ISO em texto
+- **Fazer:** em `bases_nps._parse_data` e `bases_adicionais._parse_data`, texto no formato `AAAA-MM-DD` (com ou sem hora) é lido como ano-mês-dia; os demais textos continuam com `dayfirst=True`.
+- **Aceite:** teste de regressão: `"2026-10-01"` → 01/10/2026 nas duas funções; `"01/10/2026"` continua 01/10/2026.
+
+### T5.1 — Ler os quadros da aba Consolidado
+- **Fazer:** em `bases_nps.py`, criar `_ler_quadros_nps(caminho)`, que devolve uma lista de quadros `{titulo, mes, promotores, neutros, detratores, linha}`.
+  - Aba: a que tiver `consolidado` no nome normalizado. Se não existir, a lista sai vazia e não há erro.
+  - Um quadro começa numa célula cujo texto normalizado é `promotores`. O título é a célula de texto não vazia mais próxima acima, na mesma coluna, que não seja nome de mês. O mês é o nome de mês logo acima do título, se houver.
+  - As linhas `neutros` e `detratores` vêm logo abaixo, na mesma coluna.
+  - Coluna das quantidades: a primeira coluna à direita do rótulo `Promotores` que tenha um número. Neutros e Detratores usam **a mesma coluna**; célula vazia = 0. Não usar a coluna de percentuais.
+  - O valor do NPS não é lido (ele será fórmula).
+- **Aceite:** testes com uma Consolidado sintética que reproduz as variações acima (espaços sobrando, espaço duplo, quadro sem mês, Neutros vazio, percentuais ao lado): os quadros são lidos com as contagens certas. Arquivo sem Consolidado → lista vazia.
+
+### T5.2 — Reconhecer o bloco geral no relatório
+- **Como os modelos reais são** (conferido nos relatórios de novembro de Supermercado Lopes, Santander e FortBrasil):
+  - Os blocos são Tabelas do Excel. O rótulo fica na **coluna B da própria linha dos meses**, que é o cabeçalho da tabela: `LOPES` (bloco do cliente), `RMS GERAL` (bloco geral) ou `Coluna1` (nome automático do Excel, ou seja, **sem rótulo**).
+  - Hoje `_bloco_eh_geral` só olha as 3 linhas **acima** do cabeçalho. Por isso ele não reconhece o `RMS GERAL` do Lopes.
+  - A linha "realizadas" aparece com nomes diferentes nos modelos: `Qtde. de tentativas de pesquisas`, `Qtde. de tentativa de pesquisas` e `Qtde. de pesquisas realizadas`. `_linhas_metricas` já reconhece os três.
+- **Regra:**
+  - **Rótulo** = texto da coluna B na linha dos meses (e, como hoje, até 3 linhas acima). Normalizado:
+    - `geral`, `rms geral` ou `nps geral` → **bloco geral**;
+    - vazio ou `coluna` + número (`Coluna1`, `Coluna2`…) → **sem rótulo**;
+    - qualquer outro texto → **bloco do cliente**.
+  - **Tabela única sem rótulo:** decidir pela ordem de grandeza.
+    1. Se o cliente tiver quadros próprios na Consolidado (Santander, ver T5.4) → bloco do cliente.
+    2. Senão, pegar P + N + D do último mês **anterior** à competência com essas três células numéricas e dividir pelo total do quadro `Rede Mais Saúde` da competência (razão r):
+       - r entre 0,5 e 2 → bloco geral;
+       - r abaixo de 0,2 → bloco do cliente (caso FortBrasil);
+       - qualquer outro valor, ou nenhum mês anterior com números → bloco manual, com aviso explicando o motivo e o que fazer.
+    - Usar P + N + D, e não a linha de respondidas, porque nos modelos essa linha mistura fórmulas e números.
+    - Referências reais de novembro: FortBrasil, outubro = 4 contra 1370 (r ≈ 0,003 → cliente); Viva Você, outubro = 1427 contra 1370 (r ≈ 1,04 → geral).
+- Relatórios com duas tabelas (ex.: `LOPES` + `RMS GERAL`) passam a ter **dois** blocos atualizados na mesma gravação: o geral (T5.3) e o do cliente (como hoje). A escolha atual do bloco do cliente (nome no bloco ou tolerância de 5% contra a Frequência) continua valendo para os blocos não gerais.
+- Abas de detalhe geral (ex.: `Base NPS e CSAT GERAL`) continuam **sem** gravação: no modelo do Lopes, essa aba parou em 2025 e não faz parte desta regra.
+- **Aceite:** testes sintéticos montados como Tabelas do Excel, com o rótulo no cabeçalho:
+  - (a) `LOPES` + `RMS GERAL` → os dois blocos reconhecidos;
+  - (b) `Coluna1` com o mês anterior na ordem do total geral → geral;
+  - (c) `Coluna1` com o mês anterior pequeno → bloco do cliente;
+  - (d) `Coluna1` sem mês anterior numérico → manual, com aviso;
+  - (e) `Coluna1` com r = 0,35 → manual, com aviso.
+
+### T5.3 — Gravar o bloco geral
+- **Fazer:** no bloco geral, só na coluna do mês:
+  - Promotores, Neutros e Detratores ← quadro `Rede Mais Saúde` (números);
+  - Respondidas ← fórmula de soma de P, N e D (ex.: `SUM(M15:M17)`), igual à que os modelos já usam;
+  - NPS ← a mesma fórmula dos blocos de cliente;
+  - % de aderência ← fórmula com `IFERROR` (respondidas ÷ realizadas), para aparecer vazia enquanto Realizadas estiver vazio;
+  - **Realizadas: não mexer** (esse valor só chega depois e é preenchido à mão);
+  - **coluna Anual: não mexer.** Os modelos já têm fórmulas nela, e no geral o NPS anual é `AVERAGE`, diferente do que os blocos de cliente recebem.
+- **Conflito:** só conta como "dado já existente" quando Promotores, Neutros ou Detratores do mês já estão preenchidos. Respondidas, NPS e aderência são fórmulas do próprio modelo e são reescritas sem pedir confirmação. Havendo conflito, usar a confirmação de substituição que já existe.
+- **Conferências:**
+  - Se a contagem de todas as pesquisas válidas da Base for diferente do quadro → gravar o quadro mesmo assim e avisar, mostrando os dois números.
+  - Se o mês do quadro não bater com a competência da Base → avisar e **não** gravar o bloco geral. O arquivo é criado normalmente com o resto.
+  - Se não houver quadro `Rede Mais Saúde` → avisar; o bloco geral fica manual.
+- **Aceite:** teste ponta a ponta (simular + gravar) com relatório de duas tabelas e arquivo de NPS sintético: o bloco geral recebe o quadro, o bloco do cliente recebe a contagem da Base, Realizadas e Anual continuam iguais e a entrada não muda (hash). Testes para os três avisos e para a regra de conflito.
+
+### T5.4 — Santander: soma dos quadros próprios
+- **Regra:** o relatório do Santander tem uma única tabela. Ela recebe a **soma** de todos os quadros cujo título normalizado começa com `santander` (hoje: `Teleconsulta - Fone + APP` e `Presencial`). Respondidas = P + N + D; NPS em fórmula. Realizadas e aderência continuam como hoje para o Santander.
+- Conferido no relatório real de novembro: a tabela única do Santander (cabeçalho `Coluna1`) está com 234/17/20, que é a soma dos quadros e também a contagem do Santander na Base.
+- Se a soma for diferente da contagem do Santander na Base → gravar a soma e avisar. Se não houver nenhum quadro do Santander → manter o cálculo pela Base e avisar. Mês do quadro diferente da competência → mesma regra da T5.3 (avisa e não grava o bloco).
+- **Aceite:** teste com dois quadros do Santander (um sem linha do mês e com Neutros vazio): a tabela recebe a soma. Testes para os dois avisos.
+
+### T5.5 — Remover as regras de CSAT obsoletas
+- **Decisão do Samuel:** as regras atuais de CSAT estão obsoletas. As regras novas virão numa fase própria.
+- **Fazer:** remover de `bases_nps.py`:
+  - o cálculo de `csat_telemedicina` (média arredondada para cima entre Atendimento e Credenciado). A coluna de Satisfação Telemedicina do detalhe fica em branco;
+  - as médias de CSAT em `metricas` (`csat_atendimento`, `csat_credenciado` e as contagens `_validas`);
+  - os avisos de "nenhuma nota ... válida; CSAT será exibido em branco".
+- **Manter:** a cópia 1:1 das notas de Atendimento e Credenciado para o detalhe, as pendências de nota inválida e o aviso "CSAT permanece manual". Se algo além disso parecer regra de CSAT, registrar em "Achados" e não remover.
+- Ajustar `tests/test_bases_nps_regressions.py` (`TestCSATManual`) e qualquer teste que dependa do que foi removido.
+- **Aceite:** `grep -n "ceil" bases_nps.py` vazio; testes verdes.
+
+### T5.6 — Documentação
+- Tirar a regra "NPS geral é manual" e descrever a nova:
+  - README (linha ~41);
+  - `interface.py` (`TEXTO_AJUDA` e a mensagem de confirmação de substituição, ~linha 2294);
+  - `CLAUDE.md` (regras de negócio);
+  - docstring de `bases_nps.py`.
+- Deixar claro que o CSAT/Satisfação continua manual até a fase do CSAT.
+
+### Versão da Fase 5
+- Função nova (o NPS geral passa a ser gravado) → **MENOR**, a partir de `versao.py` (1.0.11 → **1.1.0**).
+- No PR, avisar o Samuel para conferir no Excel pelo menos quatro relatórios reais: Supermercado Lopes (duas tabelas), Viva Você (tabela única geral), Santander e FortBrasil (tabela única do cliente). Valores esperados para novembro: geral 1197/68/105; Santander 234/17/20.
+
+---
+
 ## Pendências para o Samuel verificar
 (Claude Code: não executar nada desta lista sem pedido do Samuel. Quando ele decidir algo, marcar a caixa e registrar a decisão aqui.)
 
@@ -184,6 +285,9 @@ Fazer depois do merge da Fase 3 e antes de começar a Fase 4. Mesmo fluxo das fa
 - [ ] **Achados novos da Fase 3:** conferir se a T3.2 registrou diferenças entre as versões de `_parse_data`/`_data_excel`.
 - [ ] **Testar o `.exe` do CI antes dos merges:** T3.5 (interface dividida), T4.3 (UPX) e T4.4 (recurso removido).
 - [ ] **Primeira tag depois da T4.2:** conferir se o release foi criado.
+- [x] **Tags 1.0.10 e 1.0.11:** decisão do Samuel (15/12/2026): não criar.
+- [ ] **Conferência da Fase 5 no Excel (PR #6):** Supermercado Lopes, Santander e FortBrasil conferidos pelo Samuel (15/12/2026): certos. No FortBrasil, a tabela única foi tratada como do cliente e ficou zerada porque não houve pesquisa no mês (esperado). Falta conferir o Viva Você (tabela única geral).
+- [ ] **Regras novas de CSAT/Satisfação:** o Samuel vai explicar (Satisfação com telemedicina pela coluna NPS, com atendimento pela coluna Atendimento e com credenciado pela coluna Credenciado). Abrir uma fase própria depois da Fase 5.
 - [x] **Hotfix PNE:** marcar a decisão sobre o zero na TH.2. **Decisão do Samuel (14/12/2026):** zero conta como preenchido (A=100, B=0 grava 0).
 
 ---
@@ -204,3 +308,7 @@ Fazer depois do merge da Fase 3 e antes de começar a Fase 4. Mesmo fluxo das fa
   - `_data_excel`: a de `bases_nps` só aceita serial entre 1000 e 100000; a de `relatorio_lebes_pet` aceita datas, textos em vários formatos e o calendário 1904.
 - **T3.2 — datas ISO em texto com dia e mês trocados:** `bases_adicionais._parse_data` e `bases_nps._parse_data` usam `pd.to_datetime(..., dayfirst=True)`, que lê `"2026-10-01"` como 10/01/2026. Afeta Telefonia, Reclamações e NPS só quando a base traz a data como texto ISO. É o mesmo erro corrigido no Relatório Resumido na 1.0.9.
 - **T3.3 — hashes mantidos:** `validar` continua calculando o SHA-256 antes e depois da leitura, porque é a referência usada na checagem final. Numa gravação direta, as leituras completas caíram de 10 para 6. Nas checagens intermediárias, metadado diferente já reprova, sem recalcular o hash: a assinatura completa inclui a data de modificação, então o resultado seria o mesmo. Para relatório `.xlsb`, a checagem no início da gravação segue completa, porque a final usa a cópia convertida.
+- **T5.2 — tabela única sem rótulo e sem quadro geral:** se o arquivo de NPS não tiver o quadro `Rede Mais Saúde` (ou a aba Consolidado), não há como calcular a razão. Nesse caso a tabela segue a escolha de antes (nome no bloco ou 5% da Frequência), em vez de ficar manual. Assim, arquivos de NPS antigos continuam funcionando como na 1.0.11.
+- **T5.2/T5.4 — Santander:** a tabela única do Santander é sempre tratada como bloco do cliente, mesmo quando o arquivo não tem quadros do Santander. Sem isso, a regra da razão podia deixá-la manual, e a T5.4 pede "manter o cálculo pela Base".
+- **T5.3 — relatório sem bloco do cliente:** quando o bloco do cliente não é encontrado, a simulação já parava antes de montar o detalhe (comportamento anterior, mantido): o detalhe da Base NPS não é gravado. Agora o bloco geral é gravado mesmo assim. **Decisão do Samuel (15/12/2026):** não é necessário gravar o detalhe nesse caso.
+- **T5.3 — gravação só do bloco geral:** a gravação exigia a aba Base NPS no relatório mesmo sem detalhe a gravar. Agora essa aba só é procurada quando há registros de detalhe.

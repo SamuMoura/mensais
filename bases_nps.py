@@ -1,8 +1,11 @@
 """Leitura, cálculo e gravação seletiva da base mensal NPS/CSAT.
 
-A origem é lida em modo somente leitura. A gravação ocorre apenas na cópia XLSX,
-na aba detalhada específica do cliente e, quando houver bloco identificado com
-segurança, no bloco mensal específico; Geral/RMS Geral nunca é alterado.
+A origem é lida em modo somente leitura. A gravação ocorre apenas na cópia XLSX:
+na aba detalhada específica do cliente, no bloco mensal do cliente (quando
+identificado com segurança) e no bloco geral (RMS GERAL), que recebe o quadro
+"Rede Mais Saúde" da aba Consolidado do arquivo de NPS. No bloco geral,
+Realizadas e a coluna Anual nunca são alterados; abas de detalhe geral também
+não. CSAT/Satisfação permanece manual.
 """
 from __future__ import annotations
 
@@ -52,6 +55,7 @@ _NPS_ALIASES = {
     "origem": ("origem",),
 }
 _REQUIRED_SOURCE = ("data_pesquisa", "cliente", "contrato", "nps")
+_DATA_ISO = re.compile(r"\d{4}-\d{1,2}-\d{1,2}(?:[ T]|$)")
 _MONTHS = {
     normalizar(nome): i for i, nome in enumerate((
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -91,6 +95,8 @@ class ResultadoNPS:
     linhas_detalhe_existentes: int = 0
     ultima_linha_prevista: int = 0
     bloco_resumo: str = ""
+    bloco_geral: str = ""
+    quadros: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _vazio(valor):
@@ -141,7 +147,9 @@ def _parse_data(valor, ano_inferido=None):
                 return None, (dia, mes)
         return None, (dia, mes)
     try:
-        dt = pd.to_datetime(texto, errors="coerce", dayfirst=True)
+        # Texto ISO (AAAA-MM-DD) é ano-mês-dia; ``dayfirst`` trocaria dia e mês.
+        dt = pd.to_datetime(texto, errors="coerce",
+                            dayfirst=not _DATA_ISO.match(texto))
         if pd.isna(dt):
             return None, None
         convertido = dt.to_pydatetime()
@@ -429,6 +437,80 @@ def _numero(valor):
     return numero if math.isfinite(numero) else None
 
 
+def _texto_celula(valor):
+    return "" if _vazio(valor) else normalizar(valor)
+
+
+def _ler_quadros_nps(caminho):
+    """Lê os quadros de resumo da aba Consolidado do arquivo de NPS.
+
+    Cada quadro tem as linhas Promotores, Neutros e Detratores na mesma coluna,
+    um título logo acima e, às vezes, o mês acima do título. O layout varia,
+    então os quadros são localizados por rótulo e título, nunca por célula fixa.
+    Devolve ``[{titulo, mes, promotores, neutros, detratores, linha}]``; sem aba
+    Consolidado, a lista sai vazia.
+    """
+    if not caminho:
+        return []
+    wb = abrir_excel(caminho)
+    try:
+        aba = next((nome for nome in wb.sheet_names
+                    if "consolidado" in normalizar(nome)), None)
+        if aba is None:
+            return []
+        matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
+    finally:
+        wb.close()
+
+    def celula(r, c):
+        if 0 <= r < len(matriz) and 0 <= c < len(matriz[r]):
+            return matriz[r][c]
+        return None
+
+    quadros = []
+    for r, row in enumerate(matriz):
+        for c, valor in enumerate(row):
+            if (_texto_celula(valor) != "promotores"
+                    or _texto_celula(celula(r + 1, c)) != "neutros"
+                    or _texto_celula(celula(r + 2, c)) != "detratores"):
+                continue
+            # Quantidades: primeira coluna à direita com número. Neutros e
+            # Detratores usam a mesma coluna (a seguinte é a dos percentuais).
+            col_qtd = next((k for k in range(c + 1, len(row))
+                            if _numero(row[k]) is not None), None)
+            if col_qtd is None:
+                continue
+            contagens = []
+            for k in range(3):
+                bruto = celula(r + k, col_qtd)
+                numero = _numero(bruto)
+                if numero is None and not _vazio(bruto):
+                    break
+                contagens.append(int(round(numero or 0)))
+            if len(contagens) != 3:
+                continue
+            titulo, linha_titulo = "", None
+            for k in range(r - 1, max(-1, r - 4), -1):
+                texto = _texto_celula(celula(k, c))
+                if not texto or texto in _MONTHS:
+                    continue
+                if texto in {"nps", "detratores", "neutros", "promotores"}:
+                    break  # rótulo do quadro de cima: este não tem título
+                if isinstance(celula(k, c), str):
+                    titulo = " ".join(celula(k, c).split())
+                    linha_titulo = k
+                break
+            mes = None
+            if linha_titulo is not None:
+                mes = _MONTHS.get(_texto_celula(celula(linha_titulo - 1, c)))
+            quadros.append({
+                "titulo": titulo, "mes": mes,
+                "promotores": contagens[0], "neutros": contagens[1],
+                "detratores": contagens[2], "linha": r + 1,
+            })
+    return quadros
+
+
 def _eh_benemed(selecao):
     return (normalizar(selecao.cliente) == "benemed"
             or (normalizar(selecao.cliente).replace(" ", "") == "e+saude"
@@ -522,32 +604,60 @@ def _referencias_frequencia(relatorio, periodo, selecao, frequencia_prevista=Non
     return referencias
 
 
+_ROTULOS_GERAL = {"geral", "rms geral", "nps geral"}
+_TITULO_QUADRO_GERAL = "rede mais saude"
+
+
+def _rotulo_eh_geral(valor):
+    label = normalizar(valor)
+    compacto = _compacto(label)
+    return (label in _ROTULOS_GERAL or "rmsgeral" in compacto
+            or ("nps" in compacto and "geral" in compacto))
+
+
+def _rotulo_cabecalho(row):
+    """Texto antes do primeiro mês na linha dos meses (cabeçalho da Tabela)."""
+    textos = []
+    for valor in row[:3]:
+        if _texto_celula(valor) in _MONTHS:
+            break
+        if not _vazio(valor):
+            textos.append(str(valor))
+    return normalizar(" ".join(textos))
+
+
+def _tipo_rotulo(rotulo):
+    """Classifica o rótulo do cabeçalho: ``geral``, ``sem_rotulo`` ou ``cliente``."""
+    if _rotulo_eh_geral(rotulo):
+        return "geral"
+    # "Coluna1", "Coluna2"... é o nome automático do Excel: tabela sem rótulo.
+    if not rotulo or re.fullmatch(r"coluna\s*\d+", rotulo):
+        return "sem_rotulo"
+    return "cliente"
+
+
 def _bloco_eh_geral(matriz, header_idx):
-    for row in matriz[max(0, header_idx - 3):header_idx]:
-        for valor in row[:3]:
-            label = normalizar(valor)
-            compacto = _compacto(label)
-            if (label in {"geral", "rms geral", "nps geral"}
-                    or "rmsgeral" in compacto
-                    or ("nps" in compacto and "geral" in compacto)):
-                return True
-    return False
+    """O rótulo do bloco (linha dos meses ou até 3 linhas acima) indica Geral?"""
+    if _tipo_rotulo(_rotulo_cabecalho(matriz[header_idx])) == "geral":
+        return True
+    return any(_rotulo_eh_geral(valor)
+               for row in matriz[max(0, header_idx - 3):header_idx]
+               for valor in row[:3])
 
 
-def _selecionar_bloco_nps(relatorio, selecao, periodo, frequencia_prevista=None):
-    """Escolhe um único bloco cujo volume de tentativas corresponde à Frequência."""
-    referencias = _referencias_frequencia(
-        relatorio, periodo, selecao, frequencia_prevista=frequencia_prevista)
-    e_santander = selecao.cliente == "santander"
+def _abas_resumo_nps(wb):
+    abas = [aba for aba in wb.sheet_names
+            if ("nps" in normalizar(aba) or "csat" in normalizar(aba))
+            and "base" not in normalizar(aba)]
+    return abas or list(wb.sheet_names)
+
+
+def _blocos_nps(relatorio):
+    """Lista os blocos mensais de NPS (linha dos meses + P, N, D e NPS)."""
     wb = abrir_excel(relatorio)
-    candidatos = []
+    blocos = []
     try:
-        abas = [aba for aba in wb.sheet_names
-                if ("nps" in normalizar(aba) or "csat" in normalizar(aba))
-                and "base" not in normalizar(aba)]
-        if not abas:
-            abas = list(wb.sheet_names)
-        for aba in abas:
+        for aba in _abas_resumo_nps(wb):
             matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
             for header_idx, row in enumerate(matriz):
                 meses = _meses_linha(row)
@@ -557,7 +667,229 @@ def _selecionar_bloco_nps(relatorio, selecao, periodo, frequencia_prevista=None)
                 if not all(chave in linhas for chave in
                            ("promotores", "neutros", "detratores", "nps")):
                     continue
-                if _bloco_eh_geral(matriz, header_idx):
+                tipo = ("geral" if _bloco_eh_geral(matriz, header_idx)
+                        else _tipo_rotulo(_rotulo_cabecalho(row)))
+                blocos.append({"aba": aba, "header_idx": header_idx, "meses": meses,
+                               "linhas": linhas, "tipo": tipo, "matriz": matriz})
+    finally:
+        wb.close()
+    return blocos
+
+
+def _quadro_geral(quadros, periodo):
+    candidatos = [q for q in quadros if normalizar(q["titulo"]) == _TITULO_QUADRO_GERAL]
+    do_mes = [q for q in candidatos if q["mes"] == periodo[1]]
+    return (do_mes or candidatos or [None])[0]
+
+
+def _quadros_do_cliente(quadros, selecao):
+    """Quadros próprios do cliente na Consolidado (hoje só o Santander tem)."""
+    if selecao.cliente != "santander":
+        return []
+    return [q for q in quadros if normalizar(q["titulo"]).startswith("santander")]
+
+
+def _total_quadro(quadro):
+    return quadro["promotores"] + quadro["neutros"] + quadro["detratores"]
+
+
+def _pnd_anterior(bloco, periodo):
+    """P + N + D do último mês anterior à competência com as três células numéricas."""
+    matriz, linhas = bloco["matriz"], bloco["linhas"]
+    for mes in sorted((m_ for m_ in bloco["meses"] if m_ < periodo[1]), reverse=True):
+        coluna = bloco["meses"][mes] - 1
+        valores = [_numero(matriz[linhas[k]][coluna] if coluna < len(matriz[linhas[k]]) else None)
+                   for k in ("promotores", "neutros", "detratores")]
+        if all(v is not None for v in valores):
+            return mes, sum(valores)
+    return None, None
+
+
+def _classificar_blocos_nps(blocos, selecao, periodo, quadros):
+    """Separa os blocos gerais e os que ficam manuais.
+
+    Uma tabela única sem rótulo é decidida pela ordem de grandeza: P + N + D do
+    último mês anterior dividido pelo total do quadro geral da Consolidado.
+    Devolve ``(gerais, excluir, avisos)``; ``excluir`` são as chaves
+    ``(aba, header_idx)`` que não podem ser escolhidas como bloco do cliente.
+    """
+    gerais = [b for b in blocos if b["tipo"] == "geral"]
+    excluir = {(b["aba"], b["header_idx"]) for b in gerais}
+    avisos = []
+    if len(blocos) != 1 or blocos[0]["tipo"] != "sem_rotulo":
+        return gerais, excluir, avisos
+    bloco = blocos[0]
+    chave = (bloco["aba"], bloco["header_idx"])
+    quadro = _quadro_geral(quadros, periodo)
+    if selecao.cliente == "santander" or quadro is None:
+        # O Santander tem quadros próprios e uma única tabela, que é a dele.
+        # Sem quadro geral não há como medir a ordem de grandeza: o bloco
+        # segue a escolha de sempre (nome no bloco ou 5% da Frequência).
+        return gerais, excluir, avisos
+    mes, soma = _pnd_anterior(bloco, periodo)
+    total = _total_quadro(quadro)
+    if mes is None or total <= 0:
+        excluir.add(chave)
+        avisos.append(
+            f"NPS/CSAT: a tabela de NPS da aba '{bloco['aba']}' não tem rótulo e nenhum mês "
+            "anterior tem Promotores, Neutros e Detratores preenchidos; não foi possível saber "
+            "se ela é do cliente ou geral. O bloco ficou manual: preencha-o no Excel ou "
+            "escreva o nome do cliente ou 'RMS GERAL' no cabeçalho da tabela.")
+        return gerais, excluir, avisos
+    razao = soma / total
+    if 0.5 <= razao <= 2:
+        gerais.append(bloco)
+        excluir.add(chave)
+    elif razao >= 0.2:
+        excluir.add(chave)
+        avisos.append(
+            f"NPS/CSAT: a tabela de NPS da aba '{bloco['aba']}' não tem rótulo e o total de "
+            f"{_mes_nome(mes)} ({soma:g}) não indica se ela é do cliente ou geral (total geral "
+            f"do mês: {total}). O bloco ficou manual: preencha-o no Excel ou escreva o nome do "
+            "cliente ou 'RMS GERAL' no cabeçalho da tabela.")
+    return gerais, excluir, avisos
+
+
+def _contagem_pnd(notas):
+    return (sum(1 for n in notas if n >= 9), sum(1 for n in notas if 7 <= n <= 8),
+            sum(1 for n in notas if 0 <= n <= 6))
+
+
+def _metricas_quadros_cliente(quadros, selecao, periodo, contagem_base):
+    """Soma os quadros próprios do cliente (Santander) na Consolidado.
+
+    Devolve ``(contagem, avisos, gravar_bloco)``. ``contagem`` é ``(P, N, D)``
+    ou ``None`` quando o bloco deve seguir a contagem da Base. Um quadro sem a
+    linha do mês herda o mês dos outros quadros do cliente.
+    """
+    avisos = []
+    if selecao.cliente != "santander":
+        return None, avisos, True
+    proprios = _quadros_do_cliente(quadros, selecao)
+    if not proprios:
+        avisos.append(
+            "NPS/CSAT: o arquivo de NPS não tem quadros do Santander na aba Consolidado; o "
+            "bloco foi calculado pela Base. Confira os números no Excel.")
+        return None, avisos, True
+    meses = {q["mes"] for q in proprios if q["mes"] is not None}
+    if len(meses) > 1:
+        nomes = ", ".join(_mes_nome(m_) for m_ in sorted(meses))
+        avisos.append(
+            f"NPS/CSAT: os quadros do Santander são de meses diferentes ({nomes}); o bloco do "
+            "Santander não foi alterado. Confira o arquivo de NPS.")
+        return None, avisos, False
+    if not meses:
+        avisos.append(
+            "NPS/CSAT: os quadros do Santander não informam o mês; foi considerada a "
+            f"competência da Base ({_mes_nome(periodo[1])}/{periodo[0]}). Confira no Excel.")
+    elif meses != {periodo[1]}:
+        avisos.append(
+            f"NPS/CSAT: os quadros do Santander são de {_mes_nome(next(iter(meses)))}, mas a "
+            f"competência da Base é {_mes_nome(periodo[1])}/{periodo[0]}; o bloco do Santander "
+            "não foi alterado. Confira se o arquivo de NPS é do mês certo.")
+        return None, avisos, False
+    contagem = tuple(sum(q[k] for q in proprios)
+                     for k in ("promotores", "neutros", "detratores"))
+    if contagem != tuple(contagem_base):
+        avisos.append(
+            "NPS/CSAT: a soma dos quadros do Santander (Promotores/Neutros/Detratores "
+            f"{'/'.join(map(str, contagem))}) é diferente da contagem do Santander na Base "
+            f"({'/'.join(map(str, contagem_base))}). O bloco recebeu a soma dos quadros; "
+            "confira o arquivo de NPS.")
+    return contagem, avisos, True
+
+
+def _updates_bloco_geral(gerais, quadros, periodo, contagem_base):
+    """Planeja a coluna do mês do bloco geral a partir do quadro geral.
+
+    Grava P, N e D como números e Respondidas, NPS e % de aderência como
+    fórmulas. Realizadas e a coluna Anual não são alteradas. Devolve
+    ``(updates, avisos, conflitos, descricao)``.
+    """
+    updates, avisos, conflitos = [], [], []
+    if not gerais:
+        return updates, avisos, conflitos, ""
+    if len(gerais) > 1:
+        nomes = ", ".join(sorted({b["aba"] for b in gerais}))
+        avisos.append(f"NPS/CSAT: há mais de um bloco geral ({nomes}); nenhum foi alterado. "
+                      "Preencha o bloco geral no Excel.")
+        return updates, avisos, conflitos, ""
+    bloco = gerais[0]
+    quadro = _quadro_geral(quadros, periodo)
+    if quadro is None:
+        avisos.append(
+            "NPS/CSAT: o arquivo de NPS não tem o quadro 'Rede Mais Saúde' na aba Consolidado; "
+            "o bloco geral ficou manual. Preencha-o no Excel ou use o arquivo de NPS com a aba "
+            "Consolidado.")
+        return updates, avisos, conflitos, ""
+    if quadro["mes"] is None:
+        avisos.append(
+            "NPS/CSAT: o quadro 'Rede Mais Saúde' não informa o mês; foi considerada a "
+            f"competência da Base ({_mes_nome(periodo[1])}/{periodo[0]}). Confira no Excel.")
+    elif quadro["mes"] != periodo[1]:
+        avisos.append(
+            f"NPS/CSAT: o quadro 'Rede Mais Saúde' é de {_mes_nome(quadro['mes'])}, mas a "
+            f"competência da Base é {_mes_nome(periodo[1])}/{periodo[0]}; o bloco geral não "
+            "foi alterado. Confira se o arquivo de NPS é do mês certo.")
+        return updates, avisos, conflitos, ""
+    coluna = bloco["meses"].get(periodo[1])
+    if coluna is None:
+        avisos.append(f"NPS/CSAT: mês {_mes_nome(periodo[1])} não localizado no bloco geral; "
+                      "o bloco geral não foi alterado.")
+        return updates, avisos, conflitos, ""
+    aba, matriz, rows = bloco["aba"], bloco["matriz"], bloco["linhas"]
+    col = get_column_letter(coluna)
+    prom, neu, det = (rows[k] + 1 for k in ("promotores", "neutros", "detratores"))
+    for chave, linha in (("promotores", prom), ("neutros", neu), ("detratores", det)):
+        updates.append((aba, f"{col}{linha}", quadro[chave]))
+        atual = matriz[linha - 1][coluna - 1] if coluna <= len(matriz[linha - 1]) else None
+        if not _vazio(atual):
+            conflitos.append(f"{aba}!{col}{linha} (bloco geral)")
+    soma = (f"SUM({col}{prom}:{col}{det})" if (neu, det) == (prom + 1, prom + 2)
+            else f"{col}{prom}+{col}{neu}+{col}{det}")
+    if "respondidas" in rows:
+        updates.append((aba, f"{col}{rows['respondidas'] + 1}", FormulaPlanejada(soma)))
+    updates.append((aba, f"{col}{rows['nps'] + 1}", FormulaPlanejada(
+        f'IFERROR(100*({col}{prom}-{col}{det})/({col}{prom}+{col}{neu}+{col}{det}),"")')))
+    if {"taxa_retorno", "respondidas", "tentativas"} <= set(rows):
+        updates.append((aba, f"{col}{rows['taxa_retorno'] + 1}", FormulaPlanejada(
+            f'IFERROR({col}{rows["respondidas"] + 1}/{col}{rows["tentativas"] + 1},"")')))
+    valores_quadro = (quadro["promotores"], quadro["neutros"], quadro["detratores"])
+    if tuple(contagem_base) != valores_quadro:
+        avisos.append(
+            "NPS/CSAT: o quadro 'Rede Mais Saúde' (Promotores/Neutros/Detratores "
+            f"{'/'.join(map(str, valores_quadro))}) é diferente da contagem de todas as "
+            f"pesquisas válidas da Base ({'/'.join(map(str, contagem_base))}). O bloco geral "
+            "recebeu o quadro; confira o arquivo de NPS.")
+    descricao = (f"{aba} — {_mes_nome(periodo[1])}: "
+                 f"{'/'.join(map(str, valores_quadro))} (Promotores/Neutros/Detratores)")
+    return updates, avisos, conflitos, descricao
+
+
+def _selecionar_bloco_nps(relatorio, selecao, periodo, frequencia_prevista=None,
+                          excluir=()):
+    """Escolhe um único bloco cujo volume de tentativas corresponde à Frequência.
+
+    Blocos gerais e as chaves ``(aba, header_idx)`` em ``excluir`` nunca são
+    escolhidos como bloco do cliente.
+    """
+    referencias = _referencias_frequencia(
+        relatorio, periodo, selecao, frequencia_prevista=frequencia_prevista)
+    e_santander = selecao.cliente == "santander"
+    wb = abrir_excel(relatorio)
+    candidatos = []
+    try:
+        for aba in _abas_resumo_nps(wb):
+            matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
+            for header_idx, row in enumerate(matriz):
+                meses = _meses_linha(row)
+                if len(meses) < 6:
+                    continue
+                linhas = _linhas_metricas(matriz, header_idx)
+                if not all(chave in linhas for chave in
+                           ("promotores", "neutros", "detratores", "nps")):
+                    continue
+                if _bloco_eh_geral(matriz, header_idx) or (aba, header_idx) in excluir:
                     continue
                 context = " ".join(_rotulo(matriz[k])
                                     for k in range(max(0, header_idx - 3), header_idx + 1))
@@ -659,12 +991,12 @@ def _selecionar_bloco_nps(relatorio, selecao, periodo, frequencia_prevista=None)
     if len(elegiveis) == 1:
         return elegiveis[0], ""
     if not candidatos:
-        return None, "NPS/CSAT: não há bloco mensal específico com tentativas reconhecíveis; o relatório Geral/RMS Geral permanece manual."
+        return None, "NPS/CSAT: não há bloco mensal do cliente reconhecível; o bloco do cliente permanece manual."
     if len(elegiveis) > 1:
         return None, "NPS/CSAT: mais de um bloco corresponde à frequência; o resumo permanece manual por segurança."
     if not referencias:
-        return None, "NPS/CSAT: não foi possível ler o denominador da Frequência; o bloco Geral não será alterado."
-    return None, "NPS/CSAT: tentativas não compatíveis com a Frequência do mês dentro do limite de 5%; o resumo Geral permanece manual."
+        return None, "NPS/CSAT: não foi possível ler o denominador da Frequência; o bloco do cliente não será alterado."
+    return None, "NPS/CSAT: tentativas não compatíveis com a Frequência do mês dentro do limite de 5%; o bloco do cliente permanece manual."
 
 
 def _rotulo_primeira_coluna(row):
@@ -891,10 +1223,28 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     resultado.periodo = periodo
     resultado.mes_nome = _mes_nome(periodo[1])
 
+    # Bloco geral: recebe o quadro "Rede Mais Saúde" da aba Consolidado.
+    quadros = _ler_quadros_nps(caminho_nps)
+    resultado.quadros = quadros
+    notas_todas = [nota for _linha, row, _raw, dt in dados_parseados
+                   if dt and (dt.year, dt.month) == periodo
+                   and (nota := _nota_nps(_valor(row, indices, "nps"))) is not None]
+    blocos = _blocos_nps(relatorio)
+    gerais, excluir, avisos_blocos = _classificar_blocos_nps(
+        blocos, selecao, periodo, quadros)
+    resultado.avisos.extend(avisos_blocos)
+    updates_geral, avisos_geral, conflitos_geral, resultado.bloco_geral = (
+        _updates_bloco_geral(gerais, quadros, periodo, _contagem_pnd(notas_todas)))
+    resultado.avisos.extend(avisos_geral)
+
     bloco_resumo, aviso_bloco = _selecionar_bloco_nps(
-        relatorio, selecao, periodo, frequencia_prevista=frequencia_prevista)
+        relatorio, selecao, periodo, frequencia_prevista=frequencia_prevista,
+        excluir=excluir)
     if bloco_resumo is None:
         resultado.avisos.append(aviso_bloco)
+        resultado.updates_resumo = updates_geral
+        resultado.conflitos = conflitos_geral
+        resultado.exige_confirmacao = bool(resultado.conflitos)
         return resultado
     evidencia = bloco_resumo.get("referencia_evidencia") or {}
     evidencia_txt = ""
@@ -920,7 +1270,7 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     from processamento import Ocorrencia
     chaves_vistas = set()
     duplicados = 0
-    valid_nps, csat_a, csat_c = [], [], []
+    valid_nps = []
     nps_cols = {m.campo_gravacao("NPS_BASE", col) for col in destino.colunas}
     if "plano" in nps_cols and "plano" not in indices:
         resultado.avisos.append("NPS/CSAT: o destino solicita Plano, mas a origem não tem a coluna correspondente; ficará em branco.")
@@ -987,10 +1337,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
                 "NPS/CSAT", linha,
                 "Possível pesquisa duplicada (CPF, Data da Pesquisa, Cliente, Contrato, Plano e NPS); mantida."))
         chaves_vistas.add(chave)
-        csat_telemedicina = (
-            math.ceil((csat_a_valido + csat_c_valido) / 2)
-            if csat_a_valido is not None and csat_c_valido is not None else None
-        )
         campos = {
             "data_pesquisa": dt if dt else raw_date,
             "data_pesquisa_original": raw_date,
@@ -1012,7 +1358,8 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
             "comentario": _valor(row, indices, "comentario"),
             "csat_atendimento": csat_a_raw,
             "csat_credenciado": csat_c_raw,
-            "csat_telemedicina": csat_telemedicina,
+            # Satisfação com Telemedicina fica em branco até as regras novas de CSAT.
+            "csat_telemedicina": None,
             "solicitacao": "Teleconsulta",
             "tentativas": None,
             "procedencia": None,
@@ -1023,40 +1370,33 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         if dt and (dt.year, dt.month) == periodo:
             if nps_valido is not None:
                 valid_nps.append(nps_valido)
-            if csat_a_valido is not None:
-                csat_a.append(csat_a_valido)
-            if csat_c_valido is not None:
-                csat_c.append(csat_c_valido)
     if duplicados:
         resultado.avisos.append(f"NPS/CSAT: {duplicados} possível(is) duplicidade(s) mantida(s) no detalhe; nenhuma foi removida.")
     if not resultado.registros:
         resultado.avisos.append(f"NPS/CSAT: não há pesquisas elegíveis para {selecao.descricao} na competência {resultado.mes_nome}/{periodo[0]}.")
 
-    promotores = sum(1 for n in valid_nps if n >= 9)
-    neutros = sum(1 for n in valid_nps if 7 <= n <= 8)
-    detratores = sum(1 for n in valid_nps if 0 <= n <= 6)
-    nps = ((promotores - detratores) / len(valid_nps)) if valid_nps else None
+    promotores, neutros, detratores = _contagem_pnd(valid_nps)
+    respondidas = len(valid_nps)
+    contagem_quadros, avisos_quadros, gravar_bloco = _metricas_quadros_cliente(
+        quadros, selecao, periodo, (promotores, neutros, detratores))
+    resultado.avisos.extend(avisos_quadros)
+    if contagem_quadros is not None:
+        promotores, neutros, detratores = contagem_quadros
+        respondidas = sum(contagem_quadros)
+    nps = ((promotores - detratores) / respondidas) if respondidas else None
     if not valid_nps:
         resultado.avisos.append("NPS/CSAT: nenhuma nota NPS válida; indicador será exibido em branco, não como zero.")
-    if not csat_a:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Atendimento válida; CSAT será exibido em branco.")
-    if not csat_c:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Credenciado válida; CSAT será exibido em branco.")
     # O Total Geral da competência é o denominador acordado para todos os
     # blocos específicos; em 77MED, ``referencia`` já é Orientação + Teleconsultas.
     tentativas = (bloco_resumo["referencia"]["valor"]
                   if bloco_resumo["referencia"] else bloco_resumo["tentativas"])
-    taxa_retorno = (len(valid_nps) / tentativas
+    taxa_retorno = (respondidas / tentativas
                     if tentativas is not None and tentativas > 0 else None)
     resultado.metricas = {
-        "respondidas": len(valid_nps), "promotores": promotores,
+        "respondidas": respondidas, "promotores": promotores,
         "neutros": neutros, "detratores": detratores, "nps": nps,
         "tentativas": tentativas,
         "taxa_retorno": taxa_retorno,
-        "csat_atendimento": sum(csat_a) / len(csat_a) if csat_a else None,
-        "csat_credenciado": sum(csat_c) / len(csat_c) if csat_c else None,
-        "csat_atendimento_validas": len(csat_a),
-        "csat_credenciado_validas": len(csat_c),
     }
     # Calculada mas ainda não usada; ver "Achados" em PLANO_CLAUDE_CODE.md
     # antes de remover (pode faltar no cálculo de ultima_linha_prevista).
@@ -1069,12 +1409,15 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         resultado.ultima_linha_prevista = max(
             [destino.linha_cabecalho, *linhas_detalhe]
         )
-    updates, avisos, conflitos = _localizar_resumo(
-        relatorio, selecao, periodo, resultado.metricas, destino,
-        resultado.ultima_linha_prevista, bloco_resumo)
-    resultado.updates_resumo = updates
+    if gravar_bloco:
+        updates, avisos, conflitos = _localizar_resumo(
+            relatorio, selecao, periodo, resultado.metricas, destino,
+            resultado.ultima_linha_prevista, bloco_resumo)
+    else:
+        updates, avisos, conflitos = [], [], []
+    resultado.updates_resumo = updates + updates_geral
     resultado.avisos.extend(avisos)
-    resultado.conflitos = conflitos
+    resultado.conflitos = conflitos + conflitos_geral
     if linhas_mes:
         resultado.conflitos.append(
             f"{len(linhas_mes)} linha(s) existentes em {destino.aba}, competência {resultado.mes_nome}/{periodo[0]}"

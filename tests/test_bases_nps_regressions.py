@@ -48,8 +48,6 @@ class TestCSATManual(unittest.TestCase):
                 "neutros": 2,
                 "detratores": 1,
                 "respondidas": 7,
-                "csat_atendimento": 4.0,
-                "csat_credenciado": 3.0,
             }
 
             updates, avisos, _conflitos = _localizar_resumo(
@@ -61,6 +59,21 @@ class TestCSATManual(unittest.TestCase):
             self.assertTrue(celulas.isdisjoint({"J9", "J10", "J11", "J12"}))
             self.assertTrue(any("CSAT" in aviso and "manual" in aviso for aviso in avisos))
             wb.close()
+
+
+    def test_csat_obsoleto_nao_e_calculado(self):
+        """T5.5: sem média de CSAT nem Satisfação Telemedicina calculada."""
+        with TemporaryDirectory() as temp:
+            base = Path(temp) / "nps.xlsx"
+            modelo = Path(temp) / "cardif.xlsx"
+            TestCardifPlanoNps._criar_base(base)
+            TestCardifPlanoNps._criar_modelo(modelo)
+            resultado = simular_nps(modelo, base, criar_selecao("Cardif", "BRB"))
+        campos = resultado.registros[0].campos
+        self.assertEqual((campos["csat_atendimento"], campos["csat_credenciado"]), (5, 4))
+        self.assertIsNone(campos["csat_telemedicina"])
+        self.assertFalse(any(chave.startswith("csat") for chave in resultado.metricas))
+        self.assertFalse(any("CSAT será exibido em branco" in a for a in resultado.avisos))
 
 
 class TestCardifPlanoNps(unittest.TestCase):
