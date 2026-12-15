@@ -432,6 +432,80 @@ def _numero(valor):
     return numero if math.isfinite(numero) else None
 
 
+def _texto_celula(valor):
+    return "" if _vazio(valor) else normalizar(valor)
+
+
+def _ler_quadros_nps(caminho):
+    """Lê os quadros de resumo da aba Consolidado do arquivo de NPS.
+
+    Cada quadro tem as linhas Promotores, Neutros e Detratores na mesma coluna,
+    um título logo acima e, às vezes, o mês acima do título. O layout varia,
+    então os quadros são localizados por rótulo e título, nunca por célula fixa.
+    Devolve ``[{titulo, mes, promotores, neutros, detratores, linha}]``; sem aba
+    Consolidado, a lista sai vazia.
+    """
+    if not caminho:
+        return []
+    wb = abrir_excel(caminho)
+    try:
+        aba = next((nome for nome in wb.sheet_names
+                    if "consolidado" in normalizar(nome)), None)
+        if aba is None:
+            return []
+        matriz = [list(row) for row in linhas_dataframe(ler_aba(wb, aba))]
+    finally:
+        wb.close()
+
+    def celula(r, c):
+        if 0 <= r < len(matriz) and 0 <= c < len(matriz[r]):
+            return matriz[r][c]
+        return None
+
+    quadros = []
+    for r, row in enumerate(matriz):
+        for c, valor in enumerate(row):
+            if (_texto_celula(valor) != "promotores"
+                    or _texto_celula(celula(r + 1, c)) != "neutros"
+                    or _texto_celula(celula(r + 2, c)) != "detratores"):
+                continue
+            # Quantidades: primeira coluna à direita com número. Neutros e
+            # Detratores usam a mesma coluna (a seguinte é a dos percentuais).
+            col_qtd = next((k for k in range(c + 1, len(row))
+                            if _numero(row[k]) is not None), None)
+            if col_qtd is None:
+                continue
+            contagens = []
+            for k in range(3):
+                bruto = celula(r + k, col_qtd)
+                numero = _numero(bruto)
+                if numero is None and not _vazio(bruto):
+                    break
+                contagens.append(int(round(numero or 0)))
+            if len(contagens) != 3:
+                continue
+            titulo, linha_titulo = "", None
+            for k in range(r - 1, max(-1, r - 4), -1):
+                texto = _texto_celula(celula(k, c))
+                if not texto or texto in _MONTHS:
+                    continue
+                if texto in {"nps", "detratores", "neutros", "promotores"}:
+                    break  # rótulo do quadro de cima: este não tem título
+                if isinstance(celula(k, c), str):
+                    titulo = " ".join(celula(k, c).split())
+                    linha_titulo = k
+                break
+            mes = None
+            if linha_titulo is not None:
+                mes = _MONTHS.get(_texto_celula(celula(linha_titulo - 1, c)))
+            quadros.append({
+                "titulo": titulo, "mes": mes,
+                "promotores": contagens[0], "neutros": contagens[1],
+                "detratores": contagens[2], "linha": r + 1,
+            })
+    return quadros
+
+
 def _eh_benemed(selecao):
     return (normalizar(selecao.cliente) == "benemed"
             or (normalizar(selecao.cliente).replace(" ", "") == "e+saude"
