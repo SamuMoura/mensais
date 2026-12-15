@@ -1267,7 +1267,7 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     from processamento import Ocorrencia
     chaves_vistas = set()
     duplicados = 0
-    valid_nps, csat_a, csat_c = [], [], []
+    valid_nps = []
     nps_cols = {m.campo_gravacao("NPS_BASE", col) for col in destino.colunas}
     if "plano" in nps_cols and "plano" not in indices:
         resultado.avisos.append("NPS/CSAT: o destino solicita Plano, mas a origem não tem a coluna correspondente; ficará em branco.")
@@ -1334,10 +1334,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
                 "NPS/CSAT", linha,
                 "Possível pesquisa duplicada (CPF, Data da Pesquisa, Cliente, Contrato, Plano e NPS); mantida."))
         chaves_vistas.add(chave)
-        csat_telemedicina = (
-            math.ceil((csat_a_valido + csat_c_valido) / 2)
-            if csat_a_valido is not None and csat_c_valido is not None else None
-        )
         campos = {
             "data_pesquisa": dt if dt else raw_date,
             "data_pesquisa_original": raw_date,
@@ -1359,7 +1355,8 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
             "comentario": _valor(row, indices, "comentario"),
             "csat_atendimento": csat_a_raw,
             "csat_credenciado": csat_c_raw,
-            "csat_telemedicina": csat_telemedicina,
+            # Satisfação com Telemedicina fica em branco até as regras novas de CSAT.
+            "csat_telemedicina": None,
             "solicitacao": "Teleconsulta",
             "tentativas": None,
             "procedencia": None,
@@ -1370,10 +1367,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         if dt and (dt.year, dt.month) == periodo:
             if nps_valido is not None:
                 valid_nps.append(nps_valido)
-            if csat_a_valido is not None:
-                csat_a.append(csat_a_valido)
-            if csat_c_valido is not None:
-                csat_c.append(csat_c_valido)
     if duplicados:
         resultado.avisos.append(f"NPS/CSAT: {duplicados} possível(is) duplicidade(s) mantida(s) no detalhe; nenhuma foi removida.")
     if not resultado.registros:
@@ -1390,10 +1383,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
     nps = ((promotores - detratores) / respondidas) if respondidas else None
     if not valid_nps:
         resultado.avisos.append("NPS/CSAT: nenhuma nota NPS válida; indicador será exibido em branco, não como zero.")
-    if not csat_a:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Atendimento válida; CSAT será exibido em branco.")
-    if not csat_c:
-        resultado.avisos.append("NPS/CSAT: nenhuma nota Credenciado válida; CSAT será exibido em branco.")
     # O Total Geral da competência é o denominador acordado para todos os
     # blocos específicos; em 77MED, ``referencia`` já é Orientação + Teleconsultas.
     tentativas = (bloco_resumo["referencia"]["valor"]
@@ -1405,10 +1394,6 @@ def simular_nps(relatorio, caminho_nps, selecao, frequencia_prevista=None):
         "neutros": neutros, "detratores": detratores, "nps": nps,
         "tentativas": tentativas,
         "taxa_retorno": taxa_retorno,
-        "csat_atendimento": sum(csat_a) / len(csat_a) if csat_a else None,
-        "csat_credenciado": sum(csat_c) / len(csat_c) if csat_c else None,
-        "csat_atendimento_validas": len(csat_a),
-        "csat_credenciado_validas": len(csat_c),
     }
     # Calculada mas ainda não usada; ver "Achados" em PLANO_CLAUDE_CODE.md
     # antes de remover (pode faltar no cálculo de ultima_linha_prevista).

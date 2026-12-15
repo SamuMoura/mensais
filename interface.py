@@ -2216,17 +2216,15 @@ class App(ttk.Frame):
                 if nps.registros:
                     met = nps.metricas
                     nps_valor = "—" if met.get("nps") is None else f"{met['nps'] * 100:.2f}"
-                    csat_a = "—" if met.get("csat_atendimento") is None else f"{met['csat_atendimento']:.2f}/5"
-                    csat_c = "—" if met.get("csat_credenciado") is None else f"{met['csat_credenciado']:.2f}/5"
                     retorno = "—" if met.get("taxa_retorno") is None else f"{met['taxa_retorno']:.1%}"
                     tentativas = met.get("tentativas")
                     retorno_contagem = (f"{met['respondidas']}/{tentativas:g} tentativa(s)"
                                         if tentativas is not None else "tentativas indisponíveis")
                     texto += (f"\nNPS/CSAT: {len(nps.registros)} registro(s) detalhado(s), "
                               f"competência {nps.mes_nome}/{nps.periodo[0]}, "
-                              f"{met['respondidas']} nota(s) NPS válida(s), NPS {nps_valor}, "
-                              f"retorno estimado {retorno} ({retorno_contagem}), "
-                              f"Atendimento {csat_a}, Credenciado {csat_c}.")
+                              f"{met['respondidas']} pesquisa(s) respondida(s), NPS {nps_valor}, "
+                              f"retorno estimado {retorno} ({retorno_contagem}). "
+                              "CSAT/Satisfação permanece manual.")
                     if nps.bloco_resumo:
                         texto += f"\nBloco NPS específico validado: {nps.bloco_resumo}."
                 elif nps.avisos:
