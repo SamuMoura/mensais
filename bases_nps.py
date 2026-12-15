@@ -52,6 +52,7 @@ _NPS_ALIASES = {
     "origem": ("origem",),
 }
 _REQUIRED_SOURCE = ("data_pesquisa", "cliente", "contrato", "nps")
+_DATA_ISO = re.compile(r"\d{4}-\d{1,2}-\d{1,2}(?:[ T]|$)")
 _MONTHS = {
     normalizar(nome): i for i, nome in enumerate((
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -141,7 +142,9 @@ def _parse_data(valor, ano_inferido=None):
                 return None, (dia, mes)
         return None, (dia, mes)
     try:
-        dt = pd.to_datetime(texto, errors="coerce", dayfirst=True)
+        # Texto ISO (AAAA-MM-DD) é ano-mês-dia; ``dayfirst`` trocaria dia e mês.
+        dt = pd.to_datetime(texto, errors="coerce",
+                            dayfirst=not _DATA_ISO.match(texto))
         if pd.isna(dt):
             return None, None
         convertido = dt.to_pydatetime()

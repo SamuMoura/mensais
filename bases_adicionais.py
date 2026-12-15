@@ -6,6 +6,7 @@ seletiva de XML, preservando estilos e componentes não editados.
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from datetime import date, datetime, time, timedelta
 from itertools import islice
@@ -147,6 +148,9 @@ def _indice_cabecalho(linha, aliases):
     return next((norm[_cabecalho(a)] for a in aliases if _cabecalho(a) in norm), None)
 
 
+_DATA_ISO = re.compile(r"\d{4}-\d{1,2}-\d{1,2}(?:[ T]|$)")
+
+
 def _parse_data(v):
     if isinstance(v, pd.Timestamp):
         return v.to_pydatetime()
@@ -157,7 +161,9 @@ def _parse_data(v):
     if not v:
         return None
     try:
-        dt = pd.to_datetime(v, errors="coerce", dayfirst=True)
+        # Texto ISO (AAAA-MM-DD) é ano-mês-dia; ``dayfirst`` trocaria dia e mês.
+        iso = isinstance(v, str) and _DATA_ISO.match(v.strip())
+        dt = pd.to_datetime(v, errors="coerce", dayfirst=not iso)
         return None if pd.isna(dt) else dt.to_pydatetime()
     except Exception:
         return None
