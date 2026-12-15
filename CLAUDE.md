@@ -64,7 +64,7 @@ Build: `.github/workflows/build-windows.yml` (Windows, Python 3.12, PyInstaller 
 - Valores PNE (Agendamento, mensal e Resumido): a regra depende das colunas do **modelo**, por par. Com coluna PNE, 1:1; sem ela, o PNE prevalece se preenchido e zero conta como preenchido (`mapeamento.valor_com_pne`). Variações de cabeçalho: `mapeamento.normalizar_cabecalho`.
 - CPF gravado como número; data como data.
 - Regras específicas por cliente (TopMed Check-Up Mulher, Cardif BRB/NEON/MAGALU, Benemed, MOK, MIMO, FortBrasil) estão espalhadas por `frequencia.py`, `bases_nps.py`, `bases_adicionais.py`, `processamento.py`. Procure com `grep -n -i "<cliente>"` antes de mudar.
-- NPS/CSAT **Geral** é manual; o app não grava.
+- NPS/CSAT: o bloco do cliente usa a contagem da aba de pesquisas; o **bloco geral** (rótulo `RMS GERAL`/`GERAL` no cabeçalho, ou tabela única sem rótulo decidida pela razão P+N+D do mês anterior ÷ total geral) recebe o quadro `Rede Mais Saúde` da aba **Consolidado** (`bases_nps._ler_quadros_nps`). No geral, Realizadas e a coluna Anual não são tocados. Santander soma os próprios quadros. Abas de detalhe geral (`Base NPS ... GERAL`) não são gravadas. **CSAT/Satisfação é manual** até a fase do CSAT.
 
 ## Git, versão e release
 

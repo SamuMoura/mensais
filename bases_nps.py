@@ -1,8 +1,11 @@
 """Leitura, cálculo e gravação seletiva da base mensal NPS/CSAT.
 
-A origem é lida em modo somente leitura. A gravação ocorre apenas na cópia XLSX,
-na aba detalhada específica do cliente e, quando houver bloco identificado com
-segurança, no bloco mensal específico; Geral/RMS Geral nunca é alterado.
+A origem é lida em modo somente leitura. A gravação ocorre apenas na cópia XLSX:
+na aba detalhada específica do cliente, no bloco mensal do cliente (quando
+identificado com segurança) e no bloco geral (RMS GERAL), que recebe o quadro
+"Rede Mais Saúde" da aba Consolidado do arquivo de NPS. No bloco geral,
+Realizadas e a coluna Anual nunca são alterados; abas de detalhe geral também
+não. CSAT/Satisfação permanece manual.
 """
 from __future__ import annotations
 

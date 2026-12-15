@@ -38,7 +38,7 @@ Pontos de atenção:
 
 - Se a competência Pet escolhida já tiver registros, a gravação é bloqueada para evitar duplicidade.
 - O programa provisório é gravado como **PET <CLIENTE>**, usando o nome do cliente selecionado (por exemplo, **PET LEBES**), com um aviso de revisão na célula **B3**. **Confira e corrija o plano de cada registro no sistema** antes de finalizar.
-- **NPS/CSAT geral** deve ser preenchido manualmente.
+- Esta tela não lê a base de **NPS/CSAT**: preencha o NPS/CSAT do relatório manualmente.
 - A base **Tele Consulta Pet** não é importada por esta tela.
 
 ## Regras que você deve conhecer
@@ -51,6 +51,13 @@ Pontos de atenção:
 - Em **TELESSAÚDE**, é usada somente a coluna **Data**.
 - Em **Agendamento**, os valores **PNE** da base (`Valor Particular - PNE` e `Valor RMS - PNE`) seguem o modelo do relatório. Se o modelo tem essas colunas, cada valor vai para a sua. Se não tem, o valor PNE é gravado na coluna normal quando estiver preenchido, inclusive com zero.
 - Em **Telefonia**, se a base tiver a coluna **Cliente**, só entram as chamadas do cliente selecionado. Chamadas de outros clientes ficam de fora, com aviso. Se nenhuma for do cliente, os indicadores não são atualizados. Sem essa coluna (ou com ela vazia), todas as chamadas são consideradas.
+- Em **NPS/CSAT** (base opcional do relatório mensal):
+  - O **bloco do cliente** recebe Promotores, Neutros e Detratores contados na aba de pesquisas da base.
+  - O **bloco geral** (tabela com **RMS GERAL** no cabeçalho) recebe os números do quadro **Rede Mais Saúde** da aba **Consolidado** do arquivo de NPS. Respondidas, NPS e % de aderência viram fórmulas. **Realizadas** e a coluna **Anual** não são alteradas: preencha Realizadas quando o número chegar.
+  - Uma tabela única **sem rótulo** (cabeçalho vazio ou `Coluna1`) é reconhecida pelo tamanho dos números do mês anterior: perto do total geral é o bloco geral; bem menor é o bloco do cliente. Se não der para decidir, o bloco fica manual e um aviso explica o que fazer (por exemplo, escrever **RMS GERAL** ou o nome do cliente no cabeçalho).
+  - No **Santander**, a tabela recebe a soma dos quadros do Santander da aba **Consolidado**.
+  - Se o mês do quadro for diferente do mês da base, o bloco não é alterado e aparece um aviso.
+  - **CSAT/Satisfação** continua manual, inclusive a coluna Satisfação com Telemedicina do detalhe.
 - No **Relatório Resumido**, as datas são sempre gravadas como data, mesmo que o modelo esteja em formato Geral ou Texto.
 
 ## Dicas e solução de problemas

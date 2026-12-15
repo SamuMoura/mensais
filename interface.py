@@ -58,7 +58,8 @@ TEXTO_AJUDA = (
     "3. Valide, simule e grave a nova cópia. As bases adicionais devem conter os dados de um mês.\n\n"
     "ACIONAMENTOS continua funcionando como antes. Reclamações, Telefonia e NPS/CSAT são opcionais. "
     "NPS usa Data da Pesquisa como competência; Cardif é separado pelo Plano (BRB, NEON e MAGALU). "
-    "Blocos Geral/RMS Geral permanecem manuais.\n\n"
+    "O bloco geral (RMS GERAL) recebe o quadro Rede Mais Saúde da aba Consolidado do arquivo "
+    "de NPS; Realizadas e a coluna Anual continuam manuais. CSAT/Satisfação continua manual.\n\n"
     "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
     "instalado, convertidos apenas em uma cópia temporária durante a gravação. A saída é "
     "XLSX; se necessário, converta-a manualmente para XLSB."
@@ -603,7 +604,7 @@ class App(ttk.Frame):
         tk.Label(
             pagina,
             text=("Processa ACIONAMENTOS, Reclamações e Telefonia opcional no fluxo mensal RMS, "
-                  "além dos reembolsos Pet. O NPS/CSAT geral continua manual. "
+                  "além dos reembolsos Pet. Esta tela não lê a base de NPS/CSAT: preencha-o manualmente. "
                   "A competência Pet é definida por Dt Pagto."),
             bg=FUNDO, fg=CINZA, font=(FONTE, 10), wraplength=980, justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(4, 14))
@@ -1237,7 +1238,7 @@ class App(ttk.Frame):
             f"Agendamentos: {len(self._pet_resultado_mensal.agendamentos)}; "
             f"Contatos ativos: {len(self._pet_resultado_mensal.contatos_ativos)}.\n"
             f"Assistência Pet — {self._pet_plano.total} registro(s) em {mes:02d}/{ano}.\n"
-            "NPS/CSAT geral permanecerá manual.\n\nConfirmar processamento e gravação em uma única cópia XLSX?"
+            "NPS/CSAT não é lido nesta tela e permanecerá manual.\n\nConfirmar processamento e gravação em uma única cópia XLSX?"
         )
         if not messagebox.askyesno(TITULO, resumo, icon="question"):
             return
@@ -2229,6 +2230,8 @@ class App(ttk.Frame):
                         texto += f"\nBloco NPS específico validado: {nps.bloco_resumo}."
                 elif nps.avisos:
                     texto += "\nNPS/CSAT: nenhum registro foi aplicado."
+                if nps.bloco_geral:
+                    texto += f"\nBloco NPS geral: {nps.bloco_geral}."
                 if nps.exige_confirmacao:
                     texto += "\nA gravação pedirá confirmação antes de substituir dados NPS existentes do mês."
             if extra.get("avisos"):
@@ -2288,8 +2291,9 @@ class App(ttk.Frame):
                         TITULO,
                         "Já existem dados NPS/CSAT para a competência selecionada.\n\n"
                         f"{detalhes}\n\n"
-                        "Sim: substituir somente as linhas detalhadas e células do mês escolhido; "
-                        "outros meses e blocos Geral/RMS Geral permanecem intactos.\n"
+                        "Sim: substituir somente as linhas detalhadas e as células do mês escolhido "
+                        "(bloco do cliente e, quando houver, bloco geral); outros meses, Realizadas "
+                        "do bloco geral e a coluna Anual permanecem intactos.\n"
                         "Não: continuar a gravação sem aplicar NPS/CSAT.",
                         icon="warning",
                     )
