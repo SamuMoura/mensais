@@ -473,8 +473,6 @@ class App(ttk.Frame):
             ("▤", "Relatório Mensal"),
             ("▦", "Relatório Resumido"),
             (None, "Assistência Pet"),
-            ("◷", "Histórico"),
-            ("⚙", "Configurações"),
             ("?", "Ajuda"),
         )
         for icone, nome in itens_menu:
@@ -519,8 +517,7 @@ class App(ttk.Frame):
             self.tab_pet.grid()
             nome_ativo = nome
         else:
-            messagebox.showinfo(TITULO, f"A área “{nome}” ainda não está disponível nesta versão.")
-            return
+            return  # proteção: item de menu sem tela associada
         for rotulo, widgets in self._nav_widgets.items():
             fundo = LATERAL_ATIVO if rotulo == nome_ativo else LATERAL
             for widget in widgets:
