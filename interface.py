@@ -57,7 +57,7 @@ TEXTO_AJUDA = (
     "2. Carregue os clientes, escolha o cliente (e o grupo de contratos, quando solicitado).\n"
     "3. Valide, simule e grave a nova cópia. As bases adicionais devem conter os dados de um mês.\n\n"
     "ACIONAMENTOS continua funcionando como antes. Reclamações, Telefonia e NPS/CSAT são opcionais. "
-    "NPS usa Data da Pesquisa como competência; Cardif é separado pelo Plano (BRB, NEON e MAGALU). "
+    "NPS usa Data da Pesquisa como competência; alguns clientes pedem também o grupo de contratos. "
     "O bloco geral (RMS GERAL) recebe o quadro Rede Mais Saúde da aba Consolidado do arquivo "
     "de NPS; Realizadas e a coluna Anual continuam manuais. CSAT/Satisfação continua manual.\n\n"
     "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
