@@ -275,6 +275,71 @@ Independente da Fase 4: pode ser feita antes ou depois dela. Branch `fase-5-nps-
 
 ---
 
+## Fase 6 — Interface genérica (sem nomes de clientes) e menu enxuto
+
+Branch `fase-6-interface-generica`, mesmo fluxo das outras fases. Pode ser feita antes ou depois da Fase 4.
+**Atenção à sobreposição com a T4.4:** a T6.3 já remove os arquivos `LojasLebes-Pet.*`. Se a Fase 4 ainda não tiver sido feita, a T4.4 fica coberta por esta fase; registre isso em "Achados".
+
+### T6.1 — Tirar o nome "Lojas Lebes" da tela Assistência Pet
+- **Problema:** a tela Pet foi feita para um cliente só e mostra o nome dele em vários lugares, embora o fluxo já use o cliente selecionado (`_programa_pet(cliente_nome)`).
+- **Fazer, em `interface.py`:**
+  - título da página (~linha 601): `Relatório Mensal — Lojas Lebes | Assistência Pet` → `Relatório Mensal | Assistência Pet`;
+  - descrição do arquivo (~618): `Modelo mensal da Lojas Lebes (.xlsb/.xlsx)` → `Modelo mensal do cliente (.xlsb/.xlsx)`;
+  - título da janela de seleção (~749): `…relatório de qualidade da Lojas Lebes` → `…relatório de qualidade do cliente`;
+  - mensagem de progresso (~1126): `Simulando o fluxo mensal Lebes Pet…` → `Simulando o fluxo mensal com Assistência Pet…`;
+  - título da janela de salvar (~1223): `…relatório mensal Lojas Lebes` → `…relatório mensal com Assistência Pet`.
+- **Bug junto (vale CORREÇÃO):** o texto da prévia (~1178) mostra `Programa provisório = {PROGRAMA_PADRAO}`, ou seja, sempre `PET LEBES`, mesmo com outro cliente selecionado. Deve mostrar o programa do cliente selecionado (`_programa_pet(<cliente selecionado>)`), que é o que de fato é gravado.
+- **Em `relatorio_lebes_pet.py`:**
+  - `PROGRAMA_PADRAO = "PET LEBES"` e o texto de `AVISO_PROGRAMA` citam o cliente. Trocar o padrão por algo neutro (ex.: `PET`) e deixar o aviso sem nome de cliente. O aviso que vai para B3 já é montado por `_aviso_programa(programa)`; confirmar que ele usa o programa do cliente selecionado;
+  - `_programa_pet`: o fallback `cliente_nome or "LEBES"` vira o padrão neutro;
+  - `_ler_fonte` (~linha 230) grava `"programa": PROGRAMA_PADRAO` antes de o programa real ser aplicado. Confirmar que esse valor sempre é substituído; se não for, registrar em "Achados".
+- **README:** na seção Assistência Pet, trocar o exemplo `PET LEBES` por um exemplo genérico (`PET <CLIENTE>` já explica).
+- **Aceite:** `grep -rn -i "lebes" --include=*.py . | grep -v "^./tests" | grep -v "relatorio_lebes_pet\|_lebes_pet"` vazio (só sobram nomes de módulo e função, tratados na T6.4); teste novo: com cliente sintético `CLIENTE EXEMPLO`, a prévia e a gravação usam `PET CLIENTE EXEMPLO` e o B3 não contém `LEBES`; testes atuais verdes (ajustar os que comparam com `PROGRAMA_PADRAO`).
+
+### T6.2 — Ícone simples para Assistência Pet
+- **Problema:** o item do menu usa o emoji 🐶 com a fonte `Segoe UI Emoji` (~linha 441 e 450). Ele sai colorido e destoa dos outros ícones, que são glifos brancos de um traço só.
+- **Fazer:** trocar o emoji por um desenho de linha em `tk.Canvas`, branco, do mesmo tamanho visual dos outros ícones do menu (~20 px). Não usar imagem nova; o desenho é feito com primitivas do Canvas.
+  - **Referência enviada pelo Samuel:** cara de cachorro de frente, só contorno, traço grosso e arredondado:
+    - cabeça arredondada, um pouco mais larga embaixo, com bochechas;
+    - duas orelhas caídas, ovais, uma de cada lado, saindo do topo e descendo até a metade da cabeça;
+    - dois olhos redondos preenchidos;
+    - focinho em forma de triângulo arredondado preenchido, no centro inferior;
+    - boca em "w" (dois arcos) logo abaixo do focinho;
+    - três pontinhos de cada lado do focinho.
+
+    Em ~20 px, os pontinhos podem ser omitidos se virarem ruído.
+  - O Canvas precisa trocar de fundo junto com o item ativo e o inativo: hoje `_navegar` faz `widget.configure(bg=fundo)` em `(item, icone_lbl, nome_lbl)`, e o Canvas aceita o mesmo `bg`. O clique no Canvas também precisa navegar (o bind atual percorre `item.winfo_children()`).
+  - Criar uma função própria (ex.: `_icone_pet(pai, fundo)`), perto de `_desenhar_documento`/`_icone_circular`.
+- **Aceite:** em Linux sem Tk, só `python -m compileall -q .`. **O Samuel confere no `.exe` do CI do PR** (avisar na descrição): ícone branco, nítido, alinhado com os outros, e fundo trocando quando a aba está ativa.
+
+### T6.3 — Remover Histórico e Configurações do menu
+- **Fazer:** tirar `("◷", "Histórico")` e `("⚙", "Configurações")` de `itens_menu` (~linha 442). Em `_navegar`, o `else` que mostra "ainda não está disponível nesta versão" fica sem uso: remover, ou manter só como proteção, sem mensagem para o usuário. Tirar também qualquer menção às duas áreas em `TEXTO_AJUDA` e no README, se houver.
+- **Recursos sem uso:** apagar `LojasLebes-Pet.png` e `LojasLebes-Pet.ico` do repositório e a entrada do `.png` em `datas` no `AutomacaoRelatorios.spec`. Antes, confirmar com `grep -rn LojasLebes .` que nada mais os usa.
+- **Aceite:** `grep -n "Histórico\|Configurações" interface.py` não acha itens de menu; `grep -rn LojasLebes .` vazio (fora o histórico deste plano); o Samuel confere no `.exe` que o menu ficou com Relatório Mensal, Relatório Resumido, Assistência Pet e Ajuda.
+
+### T6.4 — Nomes internos sem o cliente (opcional, sem mudar comportamento)
+- **Fazer:**
+  - renomear `relatorio_lebes_pet.py` → `relatorio_pet.py` e as funções `*_lebes_pet` → `*_pet` (ex.: `simular_lebes_pet` → `simular_pet`);
+  - renomear `tests/test_lebes_pet.py` → `tests/test_pet.py` e `TestLebesPet` → `TestPet`;
+  - prefixos de pasta temporária: `lebes_pet_*` → `pet_*` e `rms_lebes_mensal_` → `rms_pet_mensal_`;
+  - atualizar `interface.py`, `CLAUDE.md` (mapa dos módulos e cobertura) e `__all__`.
+- Usar `git mv` para manter o histórico. Um commit só, sem nenhuma outra mudança junto.
+- **Aceite:** `grep -rn -i lebes --include=*.py .` vazio; testes verdes; cobertura do módulo igual à de antes.
+
+### T6.5 — Outras menções a clientes na interface (decisão do Samuel)
+- O `TEXTO_AJUDA` (~linha 60) cita "Cardif é separado pelo Plano (BRB, NEON e MAGALU)", e a docstring de `_configurar_grupos` (~1807) cita E+ Saúde. São explicações de regra de negócio, não marca de cliente.
+- **Decisão do Samuel antes de executar** (perguntar se não estiver marcada):
+  - [ ] **Manter** (ajudam o usuário a entender quando o grupo é pedido)
+  - [x] **Generalizar o texto de ajuda** (ex.: "Alguns clientes pedem também o grupo de contratos")
+  **Decisão do Samuel (16/12/2026):** generalizar o texto de ajuda.
+- As regras por cliente no README (FortBrasil, TopMed, Santander, E+ Saúde/Cardif) e no `main.py --help` **ficam**: são documentação das regras, não identidade visual.
+
+### Versão da Fase 6
+- Mudança visível na interface (menu e textos) + o bug da prévia → **MENOR**, a partir de `versao.py` (1.1.0 → **1.2.0**). A T6.4 sozinha não mudaria a versão.
+- No PR, pedir ao Samuel para abrir o `.exe` do CI e conferir a tela Pet, o ícone e o menu antes do merge.
+
+---
+
 ## Pendências para o Samuel verificar
 (Claude Code: não executar nada desta lista sem pedido do Samuel. Quando ele decidir algo, marcar a caixa e registrar a decisão aqui.)
 
@@ -312,3 +377,4 @@ Independente da Fase 4: pode ser feita antes ou depois dela. Branch `fase-5-nps-
 - **T5.2/T5.4 — Santander:** a tabela única do Santander é sempre tratada como bloco do cliente, mesmo quando o arquivo não tem quadros do Santander. Sem isso, a regra da razão podia deixá-la manual, e a T5.4 pede "manter o cálculo pela Base".
 - **T5.3 — relatório sem bloco do cliente:** quando o bloco do cliente não é encontrado, a simulação já parava antes de montar o detalhe (comportamento anterior, mantido): o detalhe da Base NPS não é gravado. Agora o bloco geral é gravado mesmo assim. **Decisão do Samuel (15/12/2026):** não é necessário gravar o detalhe nesse caso.
 - **T5.3 — gravação só do bloco geral:** a gravação exigia a aba Base NPS no relatório mesmo sem detalhe a gravar. Agora essa aba só é procurada quando há registros de detalhe.
+- **T6.3 × T4.4:** a Fase 4 ainda não foi feita. A T6.3 removeu `LojasLebes-Pet.png`/`.ico` e a entrada do `.png` no `datas` do `.spec`, o que cobre a T4.4.

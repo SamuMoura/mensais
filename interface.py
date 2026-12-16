@@ -16,9 +16,9 @@ from relatorio_resumido import (
     DESTINOS as DESTINOS_RESUMIDO, extrair_clientes,
     gravar_relatorio_resumido, validar_arquivos_resumido,
 )
-from relatorio_lebes_pet import (
-    PROGRAMA_PADRAO, competencias_lebes_pet, gravar_relatorio_mensal_com_pet, simular_lebes_pet,
-    validar_arquivos_lebes_pet,
+from relatorio_pet import (
+    _programa_pet, competencias_pet, gravar_relatorio_mensal_com_pet, simular_pet,
+    validar_arquivos_pet,
 )
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
@@ -57,7 +57,7 @@ TEXTO_AJUDA = (
     "2. Carregue os clientes, escolha o cliente (e o grupo de contratos, quando solicitado).\n"
     "3. Valide, simule e grave a nova cópia. As bases adicionais devem conter os dados de um mês.\n\n"
     "ACIONAMENTOS continua funcionando como antes. Reclamações, Telefonia e NPS/CSAT são opcionais. "
-    "NPS usa Data da Pesquisa como competência; Cardif é separado pelo Plano (BRB, NEON e MAGALU). "
+    "NPS usa Data da Pesquisa como competência; alguns clientes pedem também o grupo de contratos. "
     "O bloco geral (RMS GERAL) recebe o quadro Rede Mais Saúde da aba Consolidado do arquivo "
     "de NPS; Realizadas e a coluna Anual continuam manuais. CSAT/Satisfação continua manual.\n\n"
     "A simulação não altera arquivos. Modelos XLSB podem ser lidos e, com LibreOffice "
@@ -136,6 +136,40 @@ def _icone_circular(pai, fundo_pai, fundo, glifo, cor, tam=44, fonte=15, contorn
     c = tk.Canvas(pai, width=tam, height=tam, bg=fundo_pai, highlightthickness=0)
     c.create_oval(2, 2, tam - 2, tam - 2, fill=fundo, outline=contorno or fundo, width=2)
     c.create_text(tam / 2, tam / 2, text=glifo, fill=cor, font=(FONTE_SIMBOLOS, fonte, "bold"))
+    return c
+
+
+def _icone_pet(pai, fundo, tam=24, cor=BRANCO):
+    """Cara de cachorro de frente, só contorno, no estilo de traço dos outros ícones do menu.
+
+    Desenhada com primitivas do Canvas (sem imagem); o fundo acompanha o item do menu via
+    ``configure(bg=...)``, porque nenhuma forma é preenchida com a cor de fundo.
+    """
+    c = tk.Canvas(pai, width=tam, height=tam, bg=fundo, highlightthickness=0, cursor="hand2")
+    k = tam / 24
+
+    def p(*coords):
+        return [v * k for v in coords]
+
+    traco = max(1.5, 2 * k)
+    # Cabeça: arredondada, mais larga embaixo (bochechas).
+    c.create_polygon(p(8, 4.5, 16, 4.5, 18.5, 9, 20, 15, 17.5, 20.5, 12, 21.5,
+                       6.5, 20.5, 4, 15, 5.5, 9),
+                     smooth=True, fill="", outline=cor, width=traco, joinstyle="round")
+    # Orelhas caídas, saindo do topo e descendo até a metade da cabeça.
+    for lado in (1, -1):
+        x = (lambda v: v) if lado == 1 else (lambda v: 24 - v)
+        c.create_polygon(p(x(8.5), 4, x(4), 3.5, x(1.5), 8, x(2), 12.5, x(4), 13, x(6), 8),
+                         smooth=True, fill="", outline=cor, width=traco, joinstyle="round")
+    # Olhos.
+    for cx in (9.5, 14.5):
+        c.create_oval(p(cx - 1.3, 10.2, cx + 1.3, 12.8), fill=cor, outline=cor)
+    # Focinho: triângulo arredondado preenchido.
+    c.create_polygon(p(10, 14.5, 14, 14.5, 12, 17), smooth=True, fill=cor, outline=cor,
+                     width=traco, joinstyle="round")
+    # Boca em "w".
+    c.create_line(p(9.5, 17.8, 10.8, 19, 12, 17.6, 13.2, 19, 14.5, 17.8),
+                  smooth=True, fill=cor, width=max(1.2, 1.5 * k), capstyle="round")
     return c
 
 
@@ -438,18 +472,16 @@ class App(ttk.Frame):
         itens_menu = (
             ("▤", "Relatório Mensal"),
             ("▦", "Relatório Resumido"),
-            ("🐶", "Assistência Pet"),
-            ("◷", "Histórico"),
-            ("⚙", "Configurações"),
+            (None, "Assistência Pet"),
             ("?", "Ajuda"),
         )
         for icone, nome in itens_menu:
             fundo = LATERAL
             item = tk.Frame(lateral, bg=fundo, cursor="hand2")
             item.pack(fill="x", padx=14, pady=3)
-            if nome == "Assistência Pet":
-                icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
-                                     width=2, cursor="hand2", font=("Segoe UI Emoji", 14))
+            if icone is None:
+                # Desenho de linha em Canvas: o emoji saía colorido e destoava dos glifos.
+                icone_lbl = _icone_pet(item, fundo)
             else:
                 icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
                                      width=2, cursor="hand2", font=(FONTE_SIMBOLOS, 14))
@@ -485,8 +517,7 @@ class App(ttk.Frame):
             self.tab_pet.grid()
             nome_ativo = nome
         else:
-            messagebox.showinfo(TITULO, f"A área “{nome}” ainda não está disponível nesta versão.")
-            return
+            return  # proteção: item de menu sem tela associada
         for rotulo, widgets in self._nav_widgets.items():
             fundo = LATERAL_ATIVO if rotulo == nome_ativo else LATERAL
             for widget in widgets:
@@ -598,7 +629,7 @@ class App(ttk.Frame):
         pagina = tk.Frame(area.conteudo, bg=FUNDO)
         pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
         pagina.columnconfigure(0, weight=1)
-        tk.Label(pagina, text="Relatório Mensal — Lojas Lebes | Assistência Pet",
+        tk.Label(pagina, text="Relatório Mensal | Assistência Pet",
                  bg=FUNDO, fg=TEXTO, font=(FONTE, 20, "bold")).grid(
                      row=0, column=0, sticky="w")
         tk.Label(
@@ -615,7 +646,7 @@ class App(ttk.Frame):
             "Selecione também o relatório de qualidade e a exportação Análises Sinistros.")
         card.grid(row=2, column=0, sticky="ew")
         corpo.columnconfigure(0, weight=1)
-        self._linha_arquivo(corpo, 0, "Relatório de qualidade", "Modelo mensal da Lojas Lebes (.xlsb/.xlsx)",
+        self._linha_arquivo(corpo, 0, "Relatório de qualidade", "Modelo mensal do cliente (.xlsb/.xlsx)",
                             self.var_pet_modelo, self._escolher_pet_modelo)
         self._linha_arquivo(corpo, 1, "ACIONAMENTOS", "Base principal obrigatória (.xlsx/.xlsm/.xlsb)",
                             self.var_pet_acionamentos, self._escolher_pet_acionamentos)
@@ -746,7 +777,7 @@ class App(ttk.Frame):
 
     def _escolher_pet_modelo(self):
         caminho = filedialog.askopenfilename(
-            title="Selecione o relatório de qualidade da Lojas Lebes",
+            title="Selecione o relatório de qualidade do cliente",
             filetypes=[("Relatórios Excel", "*.xlsb *.xlsx *.xlsm"), ("Todos os arquivos", "*.*")])
         if caminho:
             self.var_pet_modelo.set(caminho)
@@ -803,7 +834,7 @@ class App(ttk.Frame):
 
         def tarefa():
             try:
-                return True, competencias_lebes_pet(caminho)
+                return True, competencias_pet(caminho)
             except Exception as exc:
                 return False, str(exc)
 
@@ -1034,7 +1065,7 @@ class App(ttk.Frame):
                             f"{rotulo}: selecione um arquivo Excel existente (.xlsx, .xlsm ou .xlsb).")
                 if mensal.erros:
                     return False, self._texto_erros(mensal.erros, mensal.avisos)
-                pet = validar_arquivos_lebes_pet(caminhos[0], caminhos[4])
+                pet = validar_arquivos_pet(caminhos[0], caminhos[4])
                 if _snapshot_arquivos(caminhos) != snapshot:
                     return False, "Uma ou mais entradas foram modificadas durante a validação. Tente novamente."
                 return True, (caminhos, mensal, pet, snapshot)
@@ -1113,7 +1144,7 @@ class App(ttk.Frame):
                 mensal = self._simular_com_cache(
                     modelo, acionamentos, None, selecao, validacao_mensal,
                     (reclamacoes, telefonia, None))
-                pet = simular_lebes_pet(
+                pet = simular_pet(
                     modelo, base, competencia, info_prevalidada=info,
                     cliente_nome=selecao.rotulo_cliente)
                 if _snapshot_arquivos(caminhos) != snapshot:
@@ -1123,7 +1154,7 @@ class App(ttk.Frame):
                 return False, str(exc)
 
         self._executar(tarefa, self._simulacao_pet_concluida,
-                       "Simulando o fluxo mensal Lebes Pet…", ao_falhar=self._erro_pet)
+                       "Simulando o fluxo mensal com Assistência Pet…", ao_falhar=self._erro_pet)
 
     def _simulacao_pet_concluida(self, resultado):
         sucesso, valor = resultado
@@ -1175,7 +1206,7 @@ class App(ttk.Frame):
             tree.insert("", "end", values=(etapa, indicador, str(quantidade).replace(",", ".")))
         texto = formatar_resumo(mensal)
         texto += (f"\n\nAssistência Pet — competência {mes:02d}/{ano}: {plano.total:,} registro(s) a importar. "
-                  f"Programa provisório = {PROGRAMA_PADRAO}.\n"
+                  f"Programa provisório = {_programa_pet(selecao.rotulo_cliente)}.\n"
                   f"Sinistros sem identificador: {plano.ignorados_sem_id}; "
                   f"com Dt Pagto inválida: {plano.ignorados_data_invalida}; "
                   f"já existentes: {plano.existentes_na_competencia}.".replace(",", "."))
@@ -1220,7 +1251,7 @@ class App(ttk.Frame):
         else:
             sugestao = f"Relatorio-Mensal-Assistencia-Pet-{mes:02d}-{ano}.xlsx"
             caminho = filedialog.asksaveasfilename(
-                title="Salvar a nova cópia do relatório mensal Lojas Lebes",
+                title="Salvar a nova cópia do relatório mensal com Assistência Pet",
                 initialdir=str(Path(self.var_pet_modelo.get()).expanduser().parent),
                 initialfile=sugestao, defaultextension=".xlsx",
                 filetypes=[("Pasta de trabalho Excel", "*.xlsx")])
