@@ -156,6 +156,32 @@ class TestLebesPet(unittest.TestCase):
         wb.close()
 
 
+    def test_programa_sem_nome_de_cliente_fixo(self):
+        """Regressão T6.1: o programa e o aviso não podem citar um cliente fixo."""
+        tmp_path = self.tmp_path
+        modelo = tmp_path / "modelo.xlsx"
+        base = tmp_path / "sinistros.xlsx"
+        saida = tmp_path / "saida.xlsx"
+        _criar_modelo(modelo)
+        _criar_base(base)
+        info = validar_arquivos_lebes_pet(modelo, base)
+        plano = simular_lebes_pet(
+            modelo, base, (2026, 10), info_prevalidada=info, cliente_nome="Cliente Exemplo")
+        assert plano.total > 0
+        assert all(r.campos["programa"] == "PET CLIENTE EXEMPLO" for r in plano.registros)
+        gravar_relatorio_lebes_pet(
+            modelo, base, saida, (2026, 10), assinaturas_esperadas=info["assinaturas"],
+            cliente_nome="Cliente Exemplo")
+        wb = load_workbook(saida)
+        ws = wb["Reembolsos Pet"]
+        novas = list(ws.iter_rows(min_row=48, max_row=47 + plano.total, values_only=True))
+        assert all(linha[2] == "PET CLIENTE EXEMPLO" for linha in novas)
+        assert "PET CLIENTE EXEMPLO" in ws["B3"].value
+        assert "LEBES" not in ws["B3"].value.upper()
+        wb.close()
+        assert _programa_pet(None) == PROGRAMA_PADRAO == "PET"
+        assert "LEBES" not in AVISO_PROGRAMA.upper()
+
     def test_programa_provisorio_usa_cliente_selecionado(self):
         programa = _programa_pet("  Cliente Exemplo  ")
         assert programa == "PET CLIENTE EXEMPLO"

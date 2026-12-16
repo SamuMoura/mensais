@@ -30,16 +30,12 @@ from texto import normalizar
 from validacao import DestinoInfo
 
 ABA_DESTINO = "Reembolsos Pet"
-PROGRAMA_PADRAO = "PET LEBES"
-AVISO_PROGRAMA = (
-    "ATENÇÃO — Programa preenchido como PET LEBES (padrão provisório). "
-    "O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar."
-)
+PROGRAMA_PADRAO = "PET"
 
 
 def _programa_pet(cliente_nome=None):
     """Formata o programa provisório com o cliente selecionado."""
-    nome = " ".join(str(cliente_nome or "LEBES").split()).strip()
+    nome = " ".join(str(cliente_nome or "").split()).strip()
     return f"PET {nome.upper()}" if nome else PROGRAMA_PADRAO
 
 
@@ -48,6 +44,10 @@ def _aviso_programa(programa):
         f"ATENÇÃO — Programa preenchido como {programa} (padrão provisório). "
         "O agente deve conferir e corrigir o plano de cada registro no sistema antes de finalizar."
     )
+
+
+AVISO_PROGRAMA = _aviso_programa(PROGRAMA_PADRAO)
+
 COLUNAS_DESTINO = (
     "Data", "Programa", "Nome", "CPF", "Consulta", "Consulta Especialista",
     "Procedimentos Ambulatoriais", "Exame", "Cirurgia", "Internação",
@@ -91,7 +91,7 @@ class PlanoPet:
 
 
 class ErroRelatorioPet(ValueError):
-    """Erro controlado de validação ou gravação da rotina Lebes Pet."""
+    """Erro controlado de validação ou gravação da rotina Assistência Pet."""
 
 
 def _assinatura(caminho):

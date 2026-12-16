@@ -37,7 +37,7 @@ Se precisar de um `.xlsb` final, abra a cópia gerada no Excel e salve nesse for
 Pontos de atenção:
 
 - Se a competência Pet escolhida já tiver registros, a gravação é bloqueada para evitar duplicidade.
-- O programa provisório é gravado como **PET <CLIENTE>**, usando o nome do cliente selecionado (por exemplo, **PET LEBES**), com um aviso de revisão na célula **B3**. **Confira e corrija o plano de cada registro no sistema** antes de finalizar.
+- O programa provisório é gravado como **PET <CLIENTE>**, usando o nome do cliente selecionado, com um aviso de revisão na célula **B3**. **Confira e corrija o plano de cada registro no sistema** antes de finalizar.
 - Esta tela não lê a base de **NPS/CSAT**: preencha o NPS/CSAT do relatório manualmente.
 - A base **Tele Consulta Pet** não é importada por esta tela.
 

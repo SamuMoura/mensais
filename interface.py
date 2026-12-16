@@ -17,7 +17,7 @@ from relatorio_resumido import (
     gravar_relatorio_resumido, validar_arquivos_resumido,
 )
 from relatorio_lebes_pet import (
-    PROGRAMA_PADRAO, competencias_lebes_pet, gravar_relatorio_mensal_com_pet, simular_lebes_pet,
+    _programa_pet, competencias_lebes_pet, gravar_relatorio_mensal_com_pet, simular_lebes_pet,
     validar_arquivos_lebes_pet,
 )
 from recursos_visuais import carregar_imagem_ajustada
@@ -598,7 +598,7 @@ class App(ttk.Frame):
         pagina = tk.Frame(area.conteudo, bg=FUNDO)
         pagina.pack(fill="both", expand=True, padx=28, pady=(22, 24))
         pagina.columnconfigure(0, weight=1)
-        tk.Label(pagina, text="Relatório Mensal — Lojas Lebes | Assistência Pet",
+        tk.Label(pagina, text="Relatório Mensal | Assistência Pet",
                  bg=FUNDO, fg=TEXTO, font=(FONTE, 20, "bold")).grid(
                      row=0, column=0, sticky="w")
         tk.Label(
@@ -615,7 +615,7 @@ class App(ttk.Frame):
             "Selecione também o relatório de qualidade e a exportação Análises Sinistros.")
         card.grid(row=2, column=0, sticky="ew")
         corpo.columnconfigure(0, weight=1)
-        self._linha_arquivo(corpo, 0, "Relatório de qualidade", "Modelo mensal da Lojas Lebes (.xlsb/.xlsx)",
+        self._linha_arquivo(corpo, 0, "Relatório de qualidade", "Modelo mensal do cliente (.xlsb/.xlsx)",
                             self.var_pet_modelo, self._escolher_pet_modelo)
         self._linha_arquivo(corpo, 1, "ACIONAMENTOS", "Base principal obrigatória (.xlsx/.xlsm/.xlsb)",
                             self.var_pet_acionamentos, self._escolher_pet_acionamentos)
@@ -746,7 +746,7 @@ class App(ttk.Frame):
 
     def _escolher_pet_modelo(self):
         caminho = filedialog.askopenfilename(
-            title="Selecione o relatório de qualidade da Lojas Lebes",
+            title="Selecione o relatório de qualidade do cliente",
             filetypes=[("Relatórios Excel", "*.xlsb *.xlsx *.xlsm"), ("Todos os arquivos", "*.*")])
         if caminho:
             self.var_pet_modelo.set(caminho)
@@ -1123,7 +1123,7 @@ class App(ttk.Frame):
                 return False, str(exc)
 
         self._executar(tarefa, self._simulacao_pet_concluida,
-                       "Simulando o fluxo mensal Lebes Pet…", ao_falhar=self._erro_pet)
+                       "Simulando o fluxo mensal com Assistência Pet…", ao_falhar=self._erro_pet)
 
     def _simulacao_pet_concluida(self, resultado):
         sucesso, valor = resultado
@@ -1175,7 +1175,7 @@ class App(ttk.Frame):
             tree.insert("", "end", values=(etapa, indicador, str(quantidade).replace(",", ".")))
         texto = formatar_resumo(mensal)
         texto += (f"\n\nAssistência Pet — competência {mes:02d}/{ano}: {plano.total:,} registro(s) a importar. "
-                  f"Programa provisório = {PROGRAMA_PADRAO}.\n"
+                  f"Programa provisório = {_programa_pet(selecao.rotulo_cliente)}.\n"
                   f"Sinistros sem identificador: {plano.ignorados_sem_id}; "
                   f"com Dt Pagto inválida: {plano.ignorados_data_invalida}; "
                   f"já existentes: {plano.existentes_na_competencia}.".replace(",", "."))
@@ -1220,7 +1220,7 @@ class App(ttk.Frame):
         else:
             sugestao = f"Relatorio-Mensal-Assistencia-Pet-{mes:02d}-{ano}.xlsx"
             caminho = filedialog.asksaveasfilename(
-                title="Salvar a nova cópia do relatório mensal Lojas Lebes",
+                title="Salvar a nova cópia do relatório mensal com Assistência Pet",
                 initialdir=str(Path(self.var_pet_modelo.get()).expanduser().parent),
                 initialfile=sugestao, defaultextension=".xlsx",
                 filetypes=[("Pasta de trabalho Excel", "*.xlsx")])
