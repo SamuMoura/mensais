@@ -139,6 +139,40 @@ def _icone_circular(pai, fundo_pai, fundo, glifo, cor, tam=44, fonte=15, contorn
     return c
 
 
+def _icone_pet(pai, fundo, tam=24, cor=BRANCO):
+    """Cara de cachorro de frente, só contorno, no estilo de traço dos outros ícones do menu.
+
+    Desenhada com primitivas do Canvas (sem imagem); o fundo acompanha o item do menu via
+    ``configure(bg=...)``, porque nenhuma forma é preenchida com a cor de fundo.
+    """
+    c = tk.Canvas(pai, width=tam, height=tam, bg=fundo, highlightthickness=0, cursor="hand2")
+    k = tam / 24
+
+    def p(*coords):
+        return [v * k for v in coords]
+
+    traco = max(1.5, 2 * k)
+    # Cabeça: arredondada, mais larga embaixo (bochechas).
+    c.create_polygon(p(8, 4.5, 16, 4.5, 18.5, 9, 20, 15, 17.5, 20.5, 12, 21.5,
+                       6.5, 20.5, 4, 15, 5.5, 9),
+                     smooth=True, fill="", outline=cor, width=traco, joinstyle="round")
+    # Orelhas caídas, saindo do topo e descendo até a metade da cabeça.
+    for lado in (1, -1):
+        x = (lambda v: v) if lado == 1 else (lambda v: 24 - v)
+        c.create_polygon(p(x(8.5), 4, x(4), 3.5, x(1.5), 8, x(2), 12.5, x(4), 13, x(6), 8),
+                         smooth=True, fill="", outline=cor, width=traco, joinstyle="round")
+    # Olhos.
+    for cx in (9.5, 14.5):
+        c.create_oval(p(cx - 1.3, 10.2, cx + 1.3, 12.8), fill=cor, outline=cor)
+    # Focinho: triângulo arredondado preenchido.
+    c.create_polygon(p(10, 14.5, 14, 14.5, 12, 17), smooth=True, fill=cor, outline=cor,
+                     width=traco, joinstyle="round")
+    # Boca em "w".
+    c.create_line(p(9.5, 17.8, 10.8, 19, 12, 17.6, 13.2, 19, 14.5, 17.8),
+                  smooth=True, fill=cor, width=max(1.2, 1.5 * k), capstyle="round")
+    return c
+
+
 def _ajustar_quebra(rotulo, referencia, margem=0):
     """Faz o texto do rótulo quebrar de acordo com a largura atual do contêiner."""
     referencia.bind("<Configure>",
@@ -438,7 +472,7 @@ class App(ttk.Frame):
         itens_menu = (
             ("▤", "Relatório Mensal"),
             ("▦", "Relatório Resumido"),
-            ("🐶", "Assistência Pet"),
+            (None, "Assistência Pet"),
             ("◷", "Histórico"),
             ("⚙", "Configurações"),
             ("?", "Ajuda"),
@@ -447,9 +481,9 @@ class App(ttk.Frame):
             fundo = LATERAL
             item = tk.Frame(lateral, bg=fundo, cursor="hand2")
             item.pack(fill="x", padx=14, pady=3)
-            if nome == "Assistência Pet":
-                icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
-                                     width=2, cursor="hand2", font=("Segoe UI Emoji", 14))
+            if icone is None:
+                # Desenho de linha em Canvas: o emoji saía colorido e destoava dos glifos.
+                icone_lbl = _icone_pet(item, fundo)
             else:
                 icone_lbl = tk.Label(item, text=icone, bg=fundo, fg=BRANCO,
                                      width=2, cursor="hand2", font=(FONTE_SIMBOLOS, 14))
