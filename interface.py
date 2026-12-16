@@ -16,9 +16,9 @@ from relatorio_resumido import (
     DESTINOS as DESTINOS_RESUMIDO, extrair_clientes,
     gravar_relatorio_resumido, validar_arquivos_resumido,
 )
-from relatorio_lebes_pet import (
-    _programa_pet, competencias_lebes_pet, gravar_relatorio_mensal_com_pet, simular_lebes_pet,
-    validar_arquivos_lebes_pet,
+from relatorio_pet import (
+    _programa_pet, competencias_pet, gravar_relatorio_mensal_com_pet, simular_pet,
+    validar_arquivos_pet,
 )
 from recursos_visuais import carregar_imagem_ajustada
 from texto import normalizar
@@ -834,7 +834,7 @@ class App(ttk.Frame):
 
         def tarefa():
             try:
-                return True, competencias_lebes_pet(caminho)
+                return True, competencias_pet(caminho)
             except Exception as exc:
                 return False, str(exc)
 
@@ -1065,7 +1065,7 @@ class App(ttk.Frame):
                             f"{rotulo}: selecione um arquivo Excel existente (.xlsx, .xlsm ou .xlsb).")
                 if mensal.erros:
                     return False, self._texto_erros(mensal.erros, mensal.avisos)
-                pet = validar_arquivos_lebes_pet(caminhos[0], caminhos[4])
+                pet = validar_arquivos_pet(caminhos[0], caminhos[4])
                 if _snapshot_arquivos(caminhos) != snapshot:
                     return False, "Uma ou mais entradas foram modificadas durante a validação. Tente novamente."
                 return True, (caminhos, mensal, pet, snapshot)
@@ -1144,7 +1144,7 @@ class App(ttk.Frame):
                 mensal = self._simular_com_cache(
                     modelo, acionamentos, None, selecao, validacao_mensal,
                     (reclamacoes, telefonia, None))
-                pet = simular_lebes_pet(
+                pet = simular_pet(
                     modelo, base, competencia, info_prevalidada=info,
                     cliente_nome=selecao.rotulo_cliente)
                 if _snapshot_arquivos(caminhos) != snapshot:

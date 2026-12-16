@@ -314,7 +314,7 @@ def _preparar_modelo(caminho_relatorio, diretorio):
     return p
 
 
-def validar_arquivos_lebes_pet(caminho_relatorio, caminho_base):
+def validar_arquivos_pet(caminho_relatorio, caminho_base):
     relatorio = Path(caminho_relatorio).expanduser().resolve()
     base = Path(caminho_base).expanduser().resolve()
     if not relatorio.is_file() or not base.is_file():
@@ -322,7 +322,7 @@ def validar_arquivos_lebes_pet(caminho_relatorio, caminho_base):
     if relatorio == base:
         raise ErroRelatorioPet("O modelo e a base de sinistros devem ser arquivos diferentes.")
     fonte = _ler_fonte(base)
-    with tempfile.TemporaryDirectory(prefix="lebes_pet_validacao_") as td:
+    with tempfile.TemporaryDirectory(prefix="pet_validacao_") as td:
         modelo = _preparar_modelo(relatorio, td)
         destino = _headers_destino(modelo)
     meses = sorted(fonte["meses"])
@@ -363,15 +363,15 @@ def validar_arquivos_lebes_pet(caminho_relatorio, caminho_base):
     }
 
 
-def competencias_lebes_pet(caminho_base):
+def competencias_pet(caminho_base):
     """Retorna competências únicas de Dt Pagto para seleção antes da validação geral."""
     fonte = _ler_fonte(caminho_base)
     return sorted(fonte["meses"])
 
 
-def simular_lebes_pet(caminho_relatorio, caminho_base, competencia, *, info_prevalidada=None,
+def simular_pet(caminho_relatorio, caminho_base, competencia, *, info_prevalidada=None,
                       cliente_nome=None):
-    info = info_prevalidada or validar_arquivos_lebes_pet(caminho_relatorio, caminho_base)
+    info = info_prevalidada or validar_arquivos_pet(caminho_relatorio, caminho_base)
     caminhos = (str(Path(caminho_relatorio).expanduser().resolve()),
                 str(Path(caminho_base).expanduser().resolve()))
     if caminhos != (info["caminho_relatorio"], info["caminho_base"]):
@@ -429,7 +429,7 @@ def _tabela_da_aba(zipfile, caminho_planilha):
     return ""
 
 
-def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
+def gravar_relatorio_pet(caminho_relatorio, caminho_base, caminho_saida,
                                 competencia, *, sobrescrever=False, assinaturas_esperadas=None,
                                 cliente_nome=None):
     saida = Path(caminho_saida).expanduser().resolve()
@@ -448,7 +448,7 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
         raise ErroRelatorioPet("Um dos arquivos mudou desde a validação. Valide novamente antes de gravar.")
     programa = _programa_pet(cliente_nome)
     aviso_programa = _aviso_programa(programa)
-    plano = simular_lebes_pet(
+    plano = simular_pet(
         relatorio, base, competencia, cliente_nome=cliente_nome)
     if plano.existentes_na_competencia:
         raise ErroRelatorioPet(
@@ -459,7 +459,7 @@ def gravar_relatorio_lebes_pet(caminho_relatorio, caminho_base, caminho_saida,
         raise ErroRelatorioPet("Não há sinistros válidos para a competência escolhida.")
 
     avisos_gravacao = []
-    with tempfile.TemporaryDirectory(prefix="lebes_pet_gravacao_") as td:
+    with tempfile.TemporaryDirectory(prefix="pet_gravacao_") as td:
         modelo = _preparar_modelo(relatorio, td)
         destino = _headers_destino(modelo)
         if not destino["b3_vazio"]:
@@ -591,7 +591,7 @@ def gravar_relatorio_mensal_com_pet(caminho_relatorio, caminho_acionamentos,
         raise ErroRelatorioPet("A saída não pode substituir uma base adicional selecionada.")
     assinaturas_adicionais = tuple(_assinatura(p) for p in caminhos_adicionais)
 
-    with tempfile.TemporaryDirectory(prefix="rms_lebes_mensal_") as pasta:
+    with tempfile.TemporaryDirectory(prefix="rms_pet_mensal_") as pasta:
         intermediario = Path(pasta) / f"{saida.stem}-mensal.xlsx"
         saida_temporaria = Path(pasta) / f"{saida.stem}-com-pet.xlsx"
         resultado_mensal = gravar_com_bases(
@@ -605,8 +605,8 @@ def gravar_relatorio_mensal_com_pet(caminho_relatorio, caminho_acionamentos,
                 and _assinatura(caminho_base_pet) != assinatura_base_pet_esperada):
             raise ErroRelatorioPet(
                 "A base de sinistros Pet mudou desde a validação. Valide novamente antes de gravar.")
-        info_pet = validar_arquivos_lebes_pet(intermediario, caminho_base_pet)
-        resultado_pet = gravar_relatorio_lebes_pet(
+        info_pet = validar_arquivos_pet(intermediario, caminho_base_pet)
+        resultado_pet = gravar_relatorio_pet(
             intermediario, caminho_base_pet, saida_temporaria, competencia,
             sobrescrever=False,
             assinaturas_esperadas=info_pet["assinaturas"],
@@ -634,6 +634,6 @@ def gravar_relatorio_mensal_com_pet(caminho_relatorio, caminho_acionamentos,
 __all__ = [
     "ABA_DESTINO", "PROGRAMA_PADRAO", "AVISO_PROGRAMA", "COLUNAS_DESTINO",
     "RegistroPet", "PlanoPet", "ErroRelatorioPet", "assinaturas_arquivos",
-    "competencias_lebes_pet", "validar_arquivos_lebes_pet", "simular_lebes_pet", "gravar_relatorio_lebes_pet",
+    "competencias_pet", "validar_arquivos_pet", "simular_pet", "gravar_relatorio_pet",
     "gravar_relatorio_mensal_com_pet",
 ]

@@ -10,17 +10,17 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
 import bases_adicionais
-from relatorio_lebes_pet import (
+from relatorio_pet import (
     AVISO_PROGRAMA,
     PROGRAMA_PADRAO,
     ErroRelatorioPet,
     _ler_fonte,
     assinaturas_arquivos,
-    competencias_lebes_pet,
-    gravar_relatorio_lebes_pet,
+    competencias_pet,
+    gravar_relatorio_pet,
     gravar_relatorio_mensal_com_pet,
-    simular_lebes_pet,
-    validar_arquivos_lebes_pet,
+    simular_pet,
+    validar_arquivos_pet,
     _aviso_programa,
     _programa_pet,
 )
@@ -67,7 +67,7 @@ def _criar_base(caminho):
     wb.close()
 
 
-class TestLebesPet(unittest.TestCase):
+class TestPet(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp_path = Path(self._tmp.name)
@@ -95,11 +95,11 @@ class TestLebesPet(unittest.TestCase):
         _criar_base(base)
         originais = (modelo.read_bytes(), base.read_bytes())
 
-        assert competencias_lebes_pet(base) == [(2026, 10)]
-        info = validar_arquivos_lebes_pet(modelo, base)
+        assert competencias_pet(base) == [(2026, 10)]
+        info = validar_arquivos_pet(modelo, base)
         assert info["competencias"] == [(2026, 10)]
         assert info["destino"]["primeira_linha_livre"] == 48
-        resultado = gravar_relatorio_lebes_pet(
+        resultado = gravar_relatorio_pet(
             modelo, base, saida, (2026, 10), assinaturas_esperadas=info["assinaturas"])
 
         wb = load_workbook(saida, data_only=False)
@@ -121,7 +121,7 @@ class TestLebesPet(unittest.TestCase):
         modelo = tmp_path / "modelo.xlsx"
         base_pet = tmp_path / "sinistros.xlsx"
         acionamentos = tmp_path / "acionamentos.xlsx"
-        saida = tmp_path / "relatorio-mensal-lebes.xlsx"
+        saida = tmp_path / "relatorio-mensal-pet.xlsx"
         _criar_modelo(modelo)
         _criar_base(base_pet)
         acionamentos.write_text("fixture de acionamentos", encoding="utf-8")
@@ -164,23 +164,22 @@ class TestLebesPet(unittest.TestCase):
         saida = tmp_path / "saida.xlsx"
         _criar_modelo(modelo)
         _criar_base(base)
-        info = validar_arquivos_lebes_pet(modelo, base)
-        plano = simular_lebes_pet(
+        info = validar_arquivos_pet(modelo, base)
+        plano = simular_pet(
             modelo, base, (2026, 10), info_prevalidada=info, cliente_nome="Cliente Exemplo")
         assert plano.total > 0
         assert all(r.campos["programa"] == "PET CLIENTE EXEMPLO" for r in plano.registros)
-        gravar_relatorio_lebes_pet(
+        gravar_relatorio_pet(
             modelo, base, saida, (2026, 10), assinaturas_esperadas=info["assinaturas"],
             cliente_nome="Cliente Exemplo")
         wb = load_workbook(saida)
         ws = wb["Reembolsos Pet"]
         novas = list(ws.iter_rows(min_row=48, max_row=47 + plano.total, values_only=True))
         assert all(linha[2] == "PET CLIENTE EXEMPLO" for linha in novas)
-        assert "PET CLIENTE EXEMPLO" in ws["B3"].value
-        assert "LEBES" not in ws["B3"].value.upper()
+        assert ws["B3"].value == _aviso_programa("PET CLIENTE EXEMPLO")
         wb.close()
         assert _programa_pet(None) == PROGRAMA_PADRAO == "PET"
-        assert "LEBES" not in AVISO_PROGRAMA.upper()
+        assert AVISO_PROGRAMA == _aviso_programa("PET")
 
     def test_programa_provisorio_usa_cliente_selecionado(self):
         programa = _programa_pet("  Cliente Exemplo  ")
@@ -279,7 +278,7 @@ class TestValidacaoEGravacaoPet(unittest.TestCase):
             ("S-2", "data ruim", "00000000191", 50),
             (None, datetime(2026, 10, 4), "00000000191", 10),
         ])
-        info = validar_arquivos_lebes_pet(self.modelo, self.base)
+        info = validar_arquivos_pet(self.modelo, self.base)
         self.assertEqual(info["competencia_padrao"], (2026, 10))
         self.assertEqual(info["categorias_por_competencia"], {(2026, 10): {"Consulta": 1}})
         avisos = " ".join(info["avisos"])
@@ -289,7 +288,7 @@ class TestValidacaoEGravacaoPet(unittest.TestCase):
 
     def test_modelo_e_base_iguais_sao_recusados(self):
         with self.assertRaisesRegex(ErroRelatorioPet, "arquivos diferentes"):
-            validar_arquivos_lebes_pet(self.modelo, self.modelo)
+            validar_arquivos_pet(self.modelo, self.modelo)
 
     def test_modelo_sem_aba_reembolsos_pet(self):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
@@ -298,30 +297,30 @@ class TestValidacaoEGravacaoPet(unittest.TestCase):
         wb.save(self.modelo)
         wb.close()
         with self.assertRaisesRegex(ErroRelatorioPet, "não existe no relatório"):
-            validar_arquivos_lebes_pet(self.modelo, self.base)
+            validar_arquivos_pet(self.modelo, self.base)
 
     def test_competencia_ja_gravada_bloqueia_duplicidade(self):
         # O modelo já tem 43 linhas de 09/2026.
         _criar_base_variada(self.base, [("S-1", datetime(2026, 9, 20), "1", 1)])
-        info = validar_arquivos_lebes_pet(self.modelo, self.base)
-        plano = simular_lebes_pet(self.modelo, self.base, (2026, 9), info_prevalidada=info)
+        info = validar_arquivos_pet(self.modelo, self.base)
+        plano = simular_pet(self.modelo, self.base, (2026, 9), info_prevalidada=info)
         self.assertEqual(plano.existentes_na_competencia, 43)
         self.assertTrue(any("bloqueada" in aviso for aviso in plano.avisos))
         with self.assertRaisesRegex(ErroRelatorioPet, "evitar duplicidades"):
-            gravar_relatorio_lebes_pet(self.modelo, self.base, self.saida, (2026, 9))
+            gravar_relatorio_pet(self.modelo, self.base, self.saida, (2026, 9))
         self.assertFalse(self.saida.exists())
 
     def test_competencia_fora_da_base_e_recusada(self):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
         with self.assertRaisesRegex(ErroRelatorioPet, "não aparece nas datas"):
-            simular_lebes_pet(self.modelo, self.base, (2026, 11))
+            simular_pet(self.modelo, self.base, (2026, 11))
 
     def test_arquivo_alterado_apos_validacao_bloqueia_simulacao(self):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
-        info = validar_arquivos_lebes_pet(self.modelo, self.base)
+        info = validar_arquivos_pet(self.modelo, self.base)
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 2)])
         with self.assertRaisesRegex(ErroRelatorioPet, "alterados após a validação"):
-            simular_lebes_pet(self.modelo, self.base, (2026, 10), info_prevalidada=info)
+            simular_pet(self.modelo, self.base, (2026, 10), info_prevalidada=info)
 
     def test_aviso_em_b3_so_quando_a_celula_esta_livre(self):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
@@ -330,7 +329,7 @@ class TestValidacaoEGravacaoPet(unittest.TestCase):
         wb.save(self.modelo)
         wb.close()
 
-        plano = gravar_relatorio_lebes_pet(
+        plano = gravar_relatorio_pet(
             self.modelo, self.base, self.saida, (2026, 10), cliente_nome="Cliente Exemplo")
 
         self.assertTrue(any("B3" in aviso for aviso in plano.avisos))
@@ -346,13 +345,13 @@ class TestValidacaoEGravacaoPet(unittest.TestCase):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
         self.saida.write_bytes(b"nao sobrescrever")
         with self.assertRaises(FileExistsError):
-            gravar_relatorio_lebes_pet(self.modelo, self.base, self.saida, (2026, 10))
+            gravar_relatorio_pet(self.modelo, self.base, self.saida, (2026, 10))
         self.assertEqual(self.saida.read_bytes(), b"nao sobrescrever")
 
     def test_saida_igual_a_entrada_e_recusada(self):
         _criar_base_variada(self.base, [("S-1", datetime(2026, 10, 3), "1", 1)])
         with self.assertRaisesRegex(ErroRelatorioPet, "diferente dos dois arquivos"):
-            gravar_relatorio_lebes_pet(self.modelo, self.base, self.modelo, (2026, 10))
+            gravar_relatorio_pet(self.modelo, self.base, self.modelo, (2026, 10))
 
 
 if __name__ == "__main__":
