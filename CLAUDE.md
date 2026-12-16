@@ -4,7 +4,7 @@ Contexto para agentes que trabalham neste repositório. O `README.md` é para o 
 
 ## O que é
 
-App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.1.0).
+App desktop Windows (Tkinter + PyInstaller) que lê a base **ACIONAMENTOS** (e bases opcionais: Telefonia, Reclamações, NPS/CSAT, Análises Sinistros Pet) e grava os registros de **um cliente** numa **nova cópia `.xlsx`** do relatório de qualidade daquele cliente. Versão atual: `versao.py` (v1.2.0).
 
 ## Invariantes — nunca quebrar
 
